@@ -157,27 +157,44 @@ run_app_update() {
 # Server processes
 # ============================================================================
 
-# Print the PIDs of DST server processes of $CLUSTER_NAME, one per line,
-# optionally only those of one shard. A process counts only if its comm is
-# the (15-character) server name, so wrappers whose argv holds the launch
-# string (terminal, bash -c, tmux) are ignored.
-server_pids() {
-    local shard="${1:-}" pid comm cmdline candidates
-    local cluster_re="-cluster ${CLUSTER_NAME}( |\$)"
-    local shard_re="-shard ${shard}( |\$)"
+# Usage: _dst_argv_has_pair <option> <value> <argv words...>
+# Returns 0 if a word equal to <option> is directly followed by a word equal
+# to <value>. Plain string comparison, so names are never treated as patterns.
+_dst_argv_has_pair() {
+    local option="$1" value="$2" i
+    shift 2
+    local -a words=("$@")
+    for (( i = 0; i + 1 < ${#words[@]}; i++ )); do
+        if [[ "${words[i]}" == "$option" && "${words[i + 1]}" == "$value" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
 
-    candidates="$(pgrep -f -- "$cluster_re" || true)"
+# Print the PIDs of DST server processes of $CLUSTER_NAME, one per line,
+# optionally only those of one shard. Only processes of the current user
+# whose comm is the (15-character) server name count, so wrappers whose argv
+# holds the launch string (terminal, bash -c, tmux) are ignored. The cluster
+# and shard are compared word by word against the NUL-separated argv.
+server_pids() {
+    local shard="${1:-}" pid comm candidates
+    local -a words
+
+    candidates="$(pgrep -u "$(id -u)" -x -- "${SERVER_EXE_NAME:0:15}" || true)"
     for pid in $candidates; do
         comm=""
         { read -r comm < "/proc/$pid/comm"; } 2>/dev/null || true
         if [[ "$comm" != "${SERVER_EXE_NAME:0:15}" ]]; then
             continue
         fi
-        if [[ -n "$shard" ]]; then
-            cmdline="$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline")" || continue
-            if [[ ! "$cmdline" =~ $shard_re ]]; then
-                continue
-            fi
+        words=()
+        { mapfile -d '' -t words < "/proc/$pid/cmdline"; } 2>/dev/null || continue
+        if ! _dst_argv_has_pair -cluster "$CLUSTER_NAME" "${words[@]}"; then
+            continue
+        fi
+        if [[ -n "$shard" ]] && ! _dst_argv_has_pair -shard "$shard" "${words[@]}"; then
+            continue
         fi
         echo "$pid"
     done

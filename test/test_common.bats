@@ -98,6 +98,20 @@ teardown() {
 
 @test "is_server_running is false with no server" { ! is_server_running; }
 
+@test "server_pids matches cluster names with regex characters literally" {
+  CLUSTER_NAME="Test.Cluster+$$"
+  start_fake_server Master "TestXClusterr$$"; start_fake_server Master "TestXCluster+$$"
+  run server_pids; [ -z "$output" ]
+  start_fake_server Caves "Test.Cluster+$$"
+  [ "$(server_pids | wc -l)" -eq 1 ]; [ "$(server_pids Caves | wc -l)" -eq 1 ]; [ -z "$(server_pids Cave.)" ]
+}
+
+@test "server_pids only considers processes of the current user" {
+  stub_cmd pgrep 'echo "$*" >> "$TEST_DIR/pgrep.log"; exec /usr/bin/pgrep "$@"'
+  start_fake_server Master; [ "$(server_pids | wc -l)" -eq 1 ]
+  grep -q -- "-u $(id -u)" "$TEST_DIR/pgrep.log"
+}
+
 @test "run_app_update passes the required steamcmd arguments" {
   stub_cmd steamcmd 'echo "$@" > "$TEST_DIR/args"'; run_app_update
   [ "$(cat "$TEST_DIR/args")" = "+force_install_dir $SERVER_DIR +login anonymous +app_update 343050 +quit" ]
