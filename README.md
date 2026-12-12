@@ -34,7 +34,9 @@ windows `Master` and `Caves`. Watch the shards with:
 ```bash
 tmux attach -t dst
 ```
-Detach with `Ctrl+B`, then `D`.
+Detach with `Ctrl+B`, then `D`. If a session `dst` already exists, it is
+removed only when all its panes have exited; otherwise start-tmux stops, so
+inspect it with `tmux attach -t dst` or use another name via `TMUX_SESSION`.
 
 Every start mode refuses to start while the server runs and refreshes
 `steamclient.so` first (see Fix Workshop Mod Downloads).

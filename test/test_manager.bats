@@ -296,13 +296,34 @@ FAKE
   [ "$status" -eq 1 ]; [[ "$output" == *"pacman -S tmux"* ]]
 }
 
-@test "start-tmux kills a stale session with no server" {
-  stub_cmd tmux 'echo "$*" >> "$TEST_DIR/tmux.log"; exit 0'
+@test "start-tmux kills a stale session whose panes are all dead" {
+  stub_cmd tmux 'echo "$*" >> "$TEST_DIR/tmux.log"
+[ "$1" = list-panes ] && printf "1\n1\n"; exit 0'
   run start_server_tmux
   [ "$status" -eq 0 ]
+  grep -q -F -x "list-panes -s -t =$TMUX_SESSION -F #{pane_dead}" "$TEST_DIR/tmux.log"
   kill_line="$(grep -n -F -x "kill-session -t =$TMUX_SESSION" "$TEST_DIR/tmux.log" | cut -d: -f1)"
   new_line="$(grep -n -F "new-session -d -s $TMUX_SESSION" "$TEST_DIR/tmux.log" | cut -d: -f1)"
   [ -n "$kill_line" ]; [ -n "$new_line" ]; [ "$kill_line" -lt "$new_line" ]
+}
+
+@test "start-tmux keeps a session that still has a live pane" {
+  stub_cmd tmux 'echo "$*" >> "$TEST_DIR/tmux.log"
+[ "$1" = list-panes ] && printf "1\n0\n"; exit 0'
+  run start_server_tmux
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'$TMUX_SESSION'"* && "$output" == *"tmux attach -t $TMUX_SESSION"* ]]
+  [[ "$output" == *"TMUX_SESSION"* ]]
+  run grep -E 'kill-session|new-session|new-window' "$TEST_DIR/tmux.log"
+  [ "$status" -eq 1 ]
+}
+
+@test "start-tmux keeps a session whose panes cannot be listed" {
+  stub_cmd tmux 'echo "$*" >> "$TEST_DIR/tmux.log"; [ "$1" = list-panes ] && exit 1; exit 0'
+  run start_server_tmux
+  [ "$status" -eq 1 ]
+  run grep -E 'kill-session|new-session' "$TEST_DIR/tmux.log"
+  [ "$status" -eq 1 ]
 }
 
 @test "start-tmux passes a SERVER_DIR with spaces as one -c argument" {

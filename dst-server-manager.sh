@@ -196,7 +196,7 @@ start_server_terminals() {
 
 # Start both shards in windows of a detached tmux session ($TMUX_SESSION).
 start_server_tmux() {
-    local bin64="$SERVER_DIR/bin64"
+    local bin64="$SERVER_DIR/bin64" dead
 
     if ! command -v "$TMUX_BIN" >/dev/null 2>&1; then
         print_error "tmux is not installed"
@@ -205,9 +205,19 @@ start_server_tmux() {
     fi
     preflight_start || return 1
 
-    # No server runs (preflight), so a session with this name is a leftover.
+    # No shard of this cluster runs (preflight), but a session with this
+    # name may still hold another cluster's shards or a user's shell. Only
+    # a session whose panes have all exited is a leftover to remove.
     if "$TMUX_BIN" has-session -t "=$TMUX_SESSION" 2>/dev/null; then
-        print_warning "Removing the stale tmux session '$TMUX_SESSION'"
+        dead="$("$TMUX_BIN" list-panes -s -t "=$TMUX_SESSION" -F '#{pane_dead}' 2>/dev/null)" \
+            || dead=""
+        if [[ -z "$dead" || -n "${dead//[$'1\n']/}" ]]; then
+            print_error "The tmux session '$TMUX_SESSION' already exists and still runs something"
+            print_info "Inspect it with: tmux attach -t $TMUX_SESSION"
+            print_info "or start under another name, for example: TMUX_SESSION=dst2 ./dst-server-manager.sh start-tmux"
+            return 1
+        fi
+        print_warning "Removing the stale tmux session '$TMUX_SESSION' (all panes have exited)"
         if ! "$TMUX_BIN" kill-session -t "=$TMUX_SESSION"; then
             print_error "Failed to remove the tmux session '$TMUX_SESSION'"
             return 1
