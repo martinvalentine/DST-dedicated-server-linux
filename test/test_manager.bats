@@ -615,3 +615,22 @@ sync_recorder_repo() {
     run grep -c kitty scripts/start-dst-terminals.sh
     [ "$output" = "0" ]
 }
+
+@test "the manager, wizard and quick start work through a symlink" {
+  mkdir -p "$TEST_DIR/links"
+  ln -s "$PWD/dst-server-manager.sh" "$TEST_DIR/links/dst"
+  ln -s "$PWD/dst-server-setup.sh" "$TEST_DIR/links/dst-setup"
+  ln -s "$PWD/scripts/start-dst-terminals.sh" "$TEST_DIR/links/dst-terminals"
+  run "$TEST_DIR/links/dst" status < /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Master shard: not running"* ]]
+  run bash -c 'source "$1"; echo "dir=$SCRIPT_DIR"' _ "$TEST_DIR/links/dst-setup" < /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dir=$PWD" ]]
+  # Without the server executable the start stops in its preflight check,
+  # so no terminal is opened.
+  rm "$SERVER_DIR/bin64/$SERVER_EXE_NAME"
+  run "$TEST_DIR/links/dst-terminals" < /dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Server executable not found"* ]]
+}

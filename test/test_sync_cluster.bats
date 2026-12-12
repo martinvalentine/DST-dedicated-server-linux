@@ -578,3 +578,11 @@ if [[ "${!#}" == */Master/save && "${@: -2:1}" == */save.sync-tmp ]]; then kill 
     [ "$(tree_sum "$DEDI_SERVER_DIR/$shard/save")" = "$(tree_sum "$backup/$shard/save")" ]
   done
 }
+
+@test "sync works through a symlink" {
+  mkdir -p "$TEST_DIR/links"
+  ln -s "$PWD/$SYNC" "$TEST_DIR/links/dst-sync"
+  run "$TEST_DIR/links/dst-sync" save --source "$SRC" <<< "no"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"Type yes to continue"* ]]
+}

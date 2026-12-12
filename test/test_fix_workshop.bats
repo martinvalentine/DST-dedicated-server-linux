@@ -51,3 +51,16 @@ teardown() {
   [ "$status" -eq 0 ]
   [ -f "$SERVER_DIR/mods/workshop-1/modinfo.lua" ]
 }
+
+@test "fix scripts work through a symlink" {
+  mkdir -p "$TEST_DIR/links"
+  ln -s "$PWD/scripts/fix-steam-workshop.sh" "$TEST_DIR/links/fix"
+  ln -s "$PWD/fix-steam-workshop.sh" "$TEST_DIR/links/fix-root"
+  run "$TEST_DIR/links/fix"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = "new64" ]
+  make_server_libs old64 old32
+  run "$TEST_DIR/links/fix-root"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = "new64" ]
+}

@@ -10,7 +10,7 @@ set -e
 
 readonly STEAMCMD_AUR="https://aur.archlinux.org/steamcmd.git"
 readonly KLEI_TOKEN_URL="https://accounts.klei.com/account/game/servers?game=DontStarveTogether"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # Shared paths (SERVER_DIR, KLEI_DIR, DEDI_SERVER_DIR, SERVER_MODS_DIR,
 # DST_APP_ID), colors, print_* helpers, mod and cluster helpers

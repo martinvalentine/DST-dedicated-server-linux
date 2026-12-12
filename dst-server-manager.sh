@@ -6,8 +6,10 @@
 # Without a verb an interactive menu is shown. Sourcing this file only
 # defines the functions; main runs only when the script is executed.
 
-source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
-source "$(dirname "${BASH_SOURCE[0]}")/lib/mods.sh"
+# Resolve symlinks, so a link to this script elsewhere still finds lib/.
+_DST_MANAGER_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+source "$_DST_MANAGER_DIR/lib/common.sh"
+source "$_DST_MANAGER_DIR/lib/mods.sh"
 
 SHARDS=(Master Caves)
 

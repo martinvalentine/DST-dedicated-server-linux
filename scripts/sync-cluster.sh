@@ -16,7 +16,7 @@
 # Exit codes: 0 done, 1 error, 2 a server or the game is running,
 # 3 aborted by the user, 64 usage error.
 
-LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)"
+LIB_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib" && pwd)"
 source "$LIB_DIR/common.sh"
 source "$LIB_DIR/mods.sh"
 source "$LIB_DIR/clusters.sh"
