@@ -263,3 +263,39 @@ esac"
   run stop_server
   [ "$status" -eq 0 ]; [[ "$output" == *"No server processes found"* ]]
 }
+
+@test "update refuses while running" {
+  stub_cmd steamcmd 'echo "$*" >> "$TEST_DIR/steamcmd.log"'
+  start_fake_server Master
+  run update_server
+  [ "$status" -eq 1 ]; [[ "$output" == *"Stop the server before updating"* ]]
+  [ ! -e "$TEST_DIR/steamcmd.log" ]
+}
+
+@test "update runs app_update, restores the mods setup and refreshes steamclient" {
+  make_steamcmd_libs "$STEAMCMD_DIR" new64 new32; make_server_libs new64 new32
+  mkdir -p "$SERVER_MODS_DIR"
+  echo 'ServerModSetup("123")' > "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
+  echo 'my settings' > "$SERVER_MODS_DIR/modsettings.lua"
+  # args: +force_install_dir <dir> +login anonymous +app_update 343050 +quit
+  stub_cmd steamcmd 'echo "$*" >> "$TEST_DIR/steamcmd.log"
+echo old64 > "$2/bin64/lib64/steamclient.so"
+echo stock > "$2/mods/dedicated_server_mods_setup.lua"'
+  run update_server
+  [ "$status" -eq 0 ]
+  grep -q -F "+app_update 343050" "$TEST_DIR/steamcmd.log"
+  [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = new64 ]
+  [ "$(cat "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua")" = 'ServerModSetup("123")' ]
+  [ "$(cat "$SERVER_MODS_DIR/modsettings.lua")" = 'my settings' ]
+  [[ "$output" == *"Restored dedicated_server_mods_setup.lua"* ]]
+  [[ "$output" != *"Restored modsettings.lua"* ]]
+}
+
+@test "update fails when SteamCMD fails and still keeps the mods setup" {
+  mkdir -p "$SERVER_MODS_DIR"
+  echo 'ServerModSetup("123")' > "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
+  stub_cmd steamcmd 'echo stock > "$2/mods/dedicated_server_mods_setup.lua"; exit 8'
+  run update_server
+  [ "$status" -eq 1 ]
+  [ "$(cat "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua")" = 'ServerModSetup("123")' ]
+}

@@ -307,6 +307,71 @@ stop_server() {
     return 0
 }
 
+# Files under $SERVER_MODS_DIR that a server update resets to stock copies.
+MOD_SETUP_FILES=(dedicated_server_mods_setup.lua modsettings.lua)
+
+# Update the server with SteamCMD. The mod setup files are saved first and
+# put back if the update changed them; steamclient.so is refreshed after.
+update_server() {
+    local backup_dir file update_rc=0 rc=0 saved_hash current_hash
+
+    if is_server_running; then
+        print_error "Stop the server before updating"
+        return 1
+    fi
+
+    if ! backup_dir="$(mktemp -d)"; then
+        print_error "Failed to create a temporary directory"
+        return 1
+    fi
+    for file in "${MOD_SETUP_FILES[@]}"; do
+        if [[ -f "$SERVER_MODS_DIR/$file" ]] \
+            && ! cp -p "$SERVER_MODS_DIR/$file" "$backup_dir/$file"; then
+            print_error "Failed to save $SERVER_MODS_DIR/$file; not updating"
+            rm -rf "$backup_dir"
+            return 1
+        fi
+    done
+
+    print_info "Updating the DST server with SteamCMD..."
+    run_app_update || update_rc=$?
+
+    # Put the saved files back even after a failed run, which may have
+    # replaced some of them already.
+    for file in "${MOD_SETUP_FILES[@]}"; do
+        if [[ ! -f "$backup_dir/$file" ]]; then
+            continue
+        fi
+        saved_hash="$(sha256sum < "$backup_dir/$file")"
+        current_hash=""
+        if [[ -f "$SERVER_MODS_DIR/$file" ]]; then
+            current_hash="$(sha256sum < "$SERVER_MODS_DIR/$file")"
+        fi
+        if [[ "$saved_hash" == "$current_hash" ]]; then
+            continue
+        fi
+        if mkdir -p "$SERVER_MODS_DIR" && cp -p "$backup_dir/$file" "$SERVER_MODS_DIR/$file"; then
+            print_info "Restored $file overwritten by the update"
+        else
+            print_error "Failed to restore $file; your copy is kept in $backup_dir"
+            rc=1
+        fi
+    done
+    if (( rc == 0 )); then
+        rm -rf "$backup_dir"
+    fi
+
+    if (( update_rc != 0 )); then
+        print_error "SteamCMD failed (exit code $update_rc)"
+        return 1
+    fi
+    ensure_steamclient || rc=1
+    if (( rc == 0 )); then
+        print_success "Server updated"
+    fi
+    return "$rc"
+}
+
 # Repair Steam Workshop mod downloads with the shared repair script.
 fix_workshop() {
     print_info "Repairing Steam Workshop downloads..."
@@ -394,7 +459,7 @@ run_menu() {
             4) stop_server ;;
             5) status_server ;;
             6) not_available_yet ;;
-            7) not_available_yet ;;
+            7) update_server ;;
             8) not_available_yet ;;
             9) fix_workshop ;;
             10) view_log Master ;;
@@ -428,7 +493,7 @@ main() {
         stop) stop_server ;;
         status) status_server ;;
         check-mods) not_available_yet ;;
-        update) not_available_yet ;;
+        update) update_server ;;
         repair-workshop) fix_workshop ;;
         -h|--help|help) usage ;;
         *)
