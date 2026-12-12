@@ -398,6 +398,16 @@ set_caves_id() {
     [ -f "$DEDI_SERVER_DIR/cluster.ini" ]
 }
 
+@test "keeping the token makes it readable only by the owner" {
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "old-token" > "$DEDI_SERVER_DIR/cluster_token.txt"
+    chmod 644 "$DEDI_SERVER_DIR/cluster_token.txt"
+    run bash -c 'source "$1"; step_configure_auth' _ "$WIZARD" < /dev/null
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEDI_SERVER_DIR/cluster_token.txt")" = "old-token" ]
+    [ "$(stat -c %a "$DEDI_SERVER_DIR/cluster_token.txt")" = "600" ]
+}
+
 @test "rerun without in-game clusters shows no error" {
     make_dedi; stub_sync
     step5 "2"

@@ -610,6 +610,10 @@ step_configure_auth() {
     if [[ -f "$token_file" ]]; then
         print_info "Existing token found"
         if confirm "Keep existing token?"; then
+            # Tokens saved by older versions may be readable by others
+            if ! chmod 600 -- "$token_file"; then
+                print_warning "Could not make $token_file readable only by you"
+            fi
             print_success "Using existing token"
             return 0
         fi
