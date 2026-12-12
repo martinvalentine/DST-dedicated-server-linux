@@ -558,3 +558,23 @@ if [[ "${!#}" == */Master/save && "${@: -2:1}" == */save.sync-tmp ]]; then kill 
     [ -z "$(compgen -G "$DEDI_SERVER_DIR/$shard/save.sync-*" || true)" ]
   done
 }
+
+@test "the save restore hint replaces the saves with the backup" {
+  if (( EUID == 0 )); then skip "root can read unreadable directories"; fi
+  chmod 000 "$SRC/Caves/save"
+  run bash "$SYNC" save --source "$SRC" <<< "yes"
+  chmod 755 "$SRC/Caves/save"
+  [ "$status" -eq 1 ]
+  backup="$(backups)"
+  [ -n "$backup" ]
+  hint="$(sed -n '/Restore it with:/,$p' <<< "$output" | sed -n 's/^  //p')"
+  [ -n "$hint" ]
+  # A file the backup does not have must be gone after the restore.
+  for shard in Master Caves; do
+    echo stray > "$DEDI_SERVER_DIR/$shard/save/session/123456/stray"
+  done
+  bash -c "$hint"
+  for shard in Master Caves; do
+    [ "$(tree_sum "$DEDI_SERVER_DIR/$shard/save")" = "$(tree_sum "$backup/$shard/save")" ]
+  done
+}

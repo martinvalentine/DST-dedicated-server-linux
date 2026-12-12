@@ -28,6 +28,7 @@ EXIT_USAGE=64
 
 SHARDS=(Master Caves)
 BACKUP_DIR=""
+SYNC_MODE=""
 
 usage() {
     cat <<'USAGE'
@@ -44,11 +45,19 @@ USAGE
 
 # Usage: fail <message>
 # Print an error and exit 1. After the backup, also print how to restore it.
+# For a save sync the current saves are moved aside first: copying the
+# backup over them would keep files that are not in the backup.
 fail() {
+    local shard
     print_error "$1"
     if [[ -n "$BACKUP_DIR" ]]; then
         print_info "The server cluster was backed up to: $BACKUP_DIR"
         print_info "Restore it with:"
+        if [[ "$SYNC_MODE" == "save" ]]; then
+            for shard in "${SHARDS[@]}"; do
+                echo "  mv -T \"$DEDI_SERVER_DIR/$shard/save\" \"$DEDI_SERVER_DIR/$shard/save.before-restore\""
+            done
+        fi
         echo "  cp -a \"$BACKUP_DIR/.\" \"$DEDI_SERVER_DIR/\""
     fi
     exit "$EXIT_ERROR"
@@ -496,6 +505,7 @@ main() {
         esac
     done
 
+    SYNC_MODE="$command"
     preflight "$source"
     case "$command" in
         config) sync_config ;;
