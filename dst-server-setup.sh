@@ -446,7 +446,8 @@ _migrate_existing_cluster() {
 
 # Usage: _check_world_replaceable <source_cluster_dir>
 # Returns 1, with the reason, when sync-cluster.sh save would refuse:
-# different Caves shard ids or files left by an earlier sync.
+# different Caves shard ids, an in-game shard without save/session, or
+# files left by an earlier sync.
 _check_world_replaceable() {
     local source_cluster="$1" src_id dst_id shard suffix dir
     src_id="$(caves_shard_id "$source_cluster")"
@@ -457,6 +458,10 @@ _check_world_replaceable() {
         return 1
     fi
     for shard in Master Caves; do
+        if [[ ! -d "$source_cluster/$shard/save/session" ]]; then
+            print_error "The in-game cluster has no $shard save ($shard/save/session); nothing was changed"
+            return 1
+        fi
         for suffix in sync-tmp sync-old; do
             dir="$DEDI_SERVER_DIR/$shard/save.$suffix"
             if [[ -e "$dir" || -L "$dir" ]]; then

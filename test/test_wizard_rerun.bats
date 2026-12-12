@@ -45,7 +45,7 @@ EOF
 
 # Usage: make_game_cluster <dir>
 make_game_cluster() {
-    mkdir -p "$1/Master" "$1/Caves"
+    mkdir -p "$1/Master/save/session" "$1/Caves/save/session"
     echo "[GAMEPLAY]" > "$1/cluster.ini"
     return 0
 }
@@ -421,4 +421,13 @@ set_caves_id() {
     step5 "2"
     [[ "$output" == *"Select the in-game cluster to update from:"* ]]
     [[ "$output" != *"Select a cluster to migrate:"* ]]
+}
+
+@test "rerun choice 3 refuses before any change when an in-game save is missing" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    rm -rf "$GAME/Caves/save"
+    step5 "3"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"has no Caves save"* ]]
+    [ ! -e "$TEST_DIR/sync.log" ]
 }
