@@ -63,24 +63,49 @@ _fake_env_stop_pid() {
     return 0
 }
 
+# Usage: _fake_env_owns_pid <pid>
+# Returns 0 only if <pid> is a process of the current user whose argv has a
+# word equal to the test's cluster name or containing the test's TEST_DIR.
+# Checked right before signalling, so a reused PID or a stubbed server_pids
+# never makes teardown signal a process that is not the test's own.
+_fake_env_owns_pid() {
+    local pid="$1" word
+    local -a words=()
+    if [[ ! "$pid" =~ ^[0-9]+$ || ! -O "/proc/$pid" ]]; then
+        return 1
+    fi
+    { mapfile -d '' -t words < "/proc/$pid/cmdline"; } 2>/dev/null || return 1
+    for word in "${words[@]}"; do
+        if [[ -n "${_FAKE_ENV_CLUSTER:-}" && "$word" == "$_FAKE_ENV_CLUSTER" ]]; then
+            return 0
+        fi
+        if [[ -n "${TEST_DIR:-}" && "$word" == *"$TEST_DIR"* ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 teardown_fake_env() {
     local pid
 
     if [[ -n "${TEST_DIR:-}" && -f "$TEST_DIR/pids" ]]; then
         while read -r pid; do
-            if [[ -n "$pid" ]]; then
+            if [[ -n "$pid" ]] && _fake_env_owns_pid "$pid"; then
                 _fake_env_stop_pid "$pid"
             fi
         done < "$TEST_DIR/pids"
     fi
 
     # Shards started through the scripts under test are not recorded; find
-    # them by the test's unique cluster name. Never do this for a cluster
-    # name that is not a test one, so a real server is never signalled.
+    # them by the test's unique cluster name with an own scan (server_pids
+    # may be stubbed by the test). Never do this for a cluster name that is
+    # not a test one, so a real server is never signalled.
     if [[ "${_FAKE_ENV_CLUSTER:-}" == TestCluster* ]]; then
-        _fake_env_load_common
-        for pid in $(CLUSTER_NAME="$_FAKE_ENV_CLUSTER" server_pids); do
-            _fake_env_stop_pid "$pid"
+        for pid in $(pgrep -u "$(id -u)" -x dontstarve_dedi || true); do
+            if _fake_env_owns_pid "$pid"; then
+                _fake_env_stop_pid "$pid"
+            fi
         done
     fi
 
@@ -149,9 +174,10 @@ start_fake_server() {
 }
 
 # Usage: start_decoy <text>
-# Starts a bash process whose argv contains <text> (comm is bash).
+# Starts a bash process whose argv contains <text> (comm is bash). TEST_DIR
+# is passed as an extra word so teardown can tell the decoy is the test's.
 start_decoy() {
-    bash -c 'sleep 30; :' "$1" >/dev/null 2>&1 3>&- &
+    bash -c 'sleep 30; :' "$1" "$TEST_DIR" >/dev/null 2>&1 3>&- &
     echo "$!" >> "$TEST_DIR/pids"
     return 0
 }
