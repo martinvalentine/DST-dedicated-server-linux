@@ -45,10 +45,96 @@ wait_for_pids() {
   [[ "$output" != *"Server Manager"* ]]
 }
 
-@test "check-mods verb is a stub before Task 7" {
+# Helpers for the check-mods tests.
+cm_ugc() {
+  local dir="$SERVER_DIR/ugc_mods/$CLUSTER_NAME/$1/content/322330/$2"
+  mkdir -p "$dir"; : > "$dir/$3"
+}
+cm_legacy() {
+  mkdir -p "$SERVER_MODS_DIR/workshop-$1"; : > "$SERVER_MODS_DIR/workshop-$1/modinfo.lua"
+}
+cm_setup() {
+  mkdir -p "$SERVER_MODS_DIR"
+  printf '%s\n' "$@" > "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
+}
+
+@test "check-mods reports ugc and legacy per shard and succeeds" {
+  cm_setup 'ServerModSetup("111")' 'ServerModSetup("222")'
+  cm_ugc Master 111 modinfo.lua; cm_ugc Caves 111 modinfo.lua
+  cm_legacy 222
+  run bash ./dst-server-manager.sh check-mods < /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ 111[[:space:]]+ugc[[:space:]]+ugc ]]
+  [[ "$output" =~ 222[[:space:]]+legacy[[:space:]]+legacy ]]
+}
+
+@test "check-mods fails on a missing mod" {
+  cm_setup 'ServerModSetup("111")'
   run bash ./dst-server-manager.sh check-mods < /dev/null
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Not available yet"* ]]
+  [[ "$output" =~ 111[[:space:]]+missing ]]
+}
+
+@test "check-mods fails on pending-legacy" {
+  cm_setup 'ServerModSetup("111")'
+  cm_ugc Master 111 111_legacy.bin; cm_ugc Caves 111 111_legacy.bin
+  run bash ./dst-server-manager.sh check-mods < /dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"pending-legacy"* ]]
+}
+
+@test "check-mods warns on both but succeeds" {
+  cm_setup 'ServerModSetup("111")'
+  cm_ugc Master 111 modinfo.lua; cm_ugc Caves 111 modinfo.lua; cm_legacy 111
+  run bash ./dst-server-manager.sh check-mods < /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"both"* ]]
+  [[ "$output" == *"$SERVER_DIR/ugc_mods/$CLUSTER_NAME/Master/content/322330/111"* ]]
+  [[ "$output" == *"$SERVER_MODS_DIR/workshop-111"* ]]
+}
+
+@test "check-mods lists ids that failed with result 16" {
+  cm_setup 'ServerModSetup("347079953")'
+  cm_ugc Master 347079953 modinfo.lua; cm_ugc Caves 347079953 modinfo.lua
+  mkdir -p "$DEDI_SERVER_DIR/Master"
+  cat > "$DEDI_SERVER_DIR/Master/server_log.txt" <<'LOG'
+[00:00:03]: [Workshop] OnDownloadPublishedFile [16] 1595631294
+[00:00:04]: [Workshop] OnDownloadPublishedFile [16] 347079953
+[00:00:05]: [Workshop] OnDownloadPublishedFile [16] 347079953
+[00:00:06]: [Workshop] OnDownloadPublishedFile [1] 999
+LOG
+  run bash ./dst-server-manager.sh check-mods < /dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"347079953 failed with result 16"* ]]
+  [[ "$output" == *"1595631294 failed with result 16"* ]]
+  [[ "$output" == *"Repair Workshop"* ]]
+  [[ "$output" != *"999 failed"* ]]
+  [ "$(grep -c '347079953 failed with result 16' <<< "$output")" -eq 1 ]
+}
+
+@test "check-mods reports other result codes without repair advice" {
+  cm_setup 'ServerModSetup("111")'
+  cm_ugc Master 111 modinfo.lua; cm_ugc Caves 111 modinfo.lua
+  mkdir -p "$DEDI_SERVER_DIR/Caves"
+  echo '[00:00:03]: [Workshop] OnDownloadPublishedFile [2] 123' > "$DEDI_SERVER_DIR/Caves/server_log.txt"
+  run bash ./dst-server-manager.sh check-mods < /dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"123 failed with result 2"* ]]
+  [[ "$output" != *"Repair Workshop"* ]]
+}
+
+@test "check-mods ignores commented example lines" {
+  cm_setup '--ServerModSetup("350811795")' 'ServerModSetup("111")'
+  cm_ugc Master 111 modinfo.lua; cm_ugc Caves 111 modinfo.lua
+  run bash ./dst-server-manager.sh check-mods < /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"350811795"* ]]
+}
+
+@test "check-mods without a setup file fails with a message" {
+  run bash ./dst-server-manager.sh check-mods < /dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No dedicated_server_mods_setup.lua"* ]]
 }
 
 @test "status reports the shards of the configured cluster" {

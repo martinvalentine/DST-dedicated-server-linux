@@ -7,6 +7,7 @@
 # defines the functions; main runs only when the script is executed.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/mods.sh"
 
 SHARDS=(Master Caves)
 
@@ -30,6 +31,72 @@ USAGE
 not_available_yet() {
     print_warning "Not available yet"
     return 1
+}
+
+# Usage: check_mods
+# Read-only check of the configured Workshop mods: the install state per
+# shard and the failed downloads recorded in the shard logs. Returns 0 when
+# every mod is installed and no download failed, 1 otherwise.
+check_mods() {
+    local setup="$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
+    local ids id shard state color line code failed=0 repair=0 found log
+    local states=()
+
+    if [[ ! -f "$setup" ]]; then
+        print_error "No dedicated_server_mods_setup.lua found: $setup"
+        return 1
+    fi
+    mapfile -t ids < <(mods_setup_ids "$setup" | sort -un)
+
+    printf '%-14s %-16s %s\n' "ID" "Master" "Caves"
+    for id in "${ids[@]}"; do
+        states=()
+        for shard in Master Caves; do
+            states+=("$(mod_install_state "$id" "$shard")")
+        done
+        color="$GREEN"
+        for state in "${states[@]}"; do
+            case "$state" in
+                missing|pending-legacy) color="$RED"; failed=1 ;;
+                both) [[ "$color" == "$GREEN" ]] && color="$YELLOW" ;;
+            esac
+        done
+        echo -e "${color}$(printf '%-14s %-16s %s' "$id" "${states[0]}" "${states[1]}")${NC}"
+        for shard in Master Caves; do
+            if [[ "$(mod_install_state "$id" "$shard")" == "both" ]]; then
+                print_warning "$id ($shard) is installed twice:"
+                echo "    $SERVER_DIR/ugc_mods/$CLUSTER_NAME/$shard/content/$DST_WORKSHOP_APP_ID/$id"
+                echo "    $SERVER_MODS_DIR/workshop-$id"
+            fi
+        done
+    done
+    if (( ${#ids[@]} == 0 )); then
+        print_info "No active ServerModSetup lines in $setup"
+    fi
+
+    for shard in "${SHARDS[@]}"; do
+        log="$DEDI_SERVER_DIR/$shard/server_log.txt"
+        [[ -f "$log" ]] || continue
+        found=""
+        while read -r code id; do
+            [[ -n "$id" && "$code" != "1" ]] || continue
+            line="$id failed with result $code"
+            case " $found " in *" $id:$code "*) continue ;; esac
+            found+=" $id:$code"
+            print_error "$shard: $line"
+            failed=1
+            [[ "$code" == "16" ]] && repair=1
+        done < <(sed -nE 's/.*OnDownloadPublishedFile \[([0-9]+)\] ([0-9]+).*/\1 \2/p' "$log")
+    done
+    if (( repair )); then
+        print_info "Run Repair Workshop (menu 9) and restart"
+    fi
+
+    if (( failed )); then
+        return 1
+    fi
+    print_success "All configured mods are installed"
+    return 0
 }
 
 # Usage: _dst_sq <string>
@@ -480,7 +547,7 @@ run_menu() {
             3) start_server_background ;;
             4) stop_server ;;
             5) status_server ;;
-            6) not_available_yet ;;
+            6) check_mods ;;
             7) update_server ;;
             8) not_available_yet ;;
             9) fix_workshop ;;
@@ -514,7 +581,7 @@ main() {
         start-bg) start_server_background ;;
         stop) stop_server ;;
         status) status_server ;;
-        check-mods) not_available_yet ;;
+        check-mods) check_mods ;;
         update) update_server ;;
         repair-workshop) fix_workshop ;;
         -h|--help|help) usage ;;
