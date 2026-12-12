@@ -319,10 +319,10 @@ step_migrate_cluster() {
     return "$rc"
 }
 
-# Usage: _select_game_cluster
-# Lists the in-game clusters and lets the user pick one. Sets
-# SELECTED_CLUSTER (path) and SELECTED_CLUSTER_LABEL. Returns 1, after
-# printing how to create one, when there is no in-game cluster.
+# Usage: _select_game_cluster <prompt>
+# Lists the in-game clusters and lets the user pick one under <prompt>.
+# Sets SELECTED_CLUSTER (path) and SELECTED_CLUSTER_LABEL. Returns 1,
+# printing nothing, when there is no in-game cluster.
 _select_game_cluster() {
     local clusters=()
     local cluster_paths=()
@@ -339,20 +339,12 @@ _select_game_cluster() {
     done < <(find_game_clusters)
 
     if [[ ${#clusters[@]} -eq 0 ]]; then
-        print_error "No valid clusters found!"
-        echo
-        print_info "Please create a world in-game first:"
-        print_info "  1. Launch Don't Starve Together"
-        print_info "  2. Click 'Host Game'"
-        print_info "  3. Create a new world"
-        print_info "  4. Exit the game"
-        print_info "  5. Run this wizard again"
         return 1
     fi
 
     print_success "Found ${#clusters[@]} cluster(s)"
     echo
-    print_info "Select a cluster to migrate:"
+    print_info "$1"
     echo
 
     # Use arrow key selection menu
@@ -400,8 +392,8 @@ _migrate_existing_cluster() {
             ;;
     esac
 
-    if ! _select_game_cluster; then
-        print_info "Keeping the current server cluster"
+    if ! _select_game_cluster "Select the in-game cluster to update from:"; then
+        print_warning "No in-game clusters found; keeping the current server cluster"
         return 0
     fi
     source_cluster="$SELECTED_CLUSTER"
@@ -501,7 +493,15 @@ MIGRATE_TMP=""
 # aside, never deleted; a failure puts them back. When $DEDI_SERVER_DIR is
 # a symlink, its target is used, so the link stays in place.
 _migrate_first_cluster() {
-    if ! _select_game_cluster; then
+    if ! _select_game_cluster "Select a cluster to migrate:"; then
+        print_error "No valid clusters found!"
+        echo
+        print_info "Please create a world in-game first:"
+        print_info "  1. Launch Don't Starve Together"
+        print_info "  2. Click 'Host Game'"
+        print_info "  3. Create a new world"
+        print_info "  4. Exit the game"
+        print_info "  5. Run this wizard again"
         return 1
     fi
     local source_cluster="$SELECTED_CLUSTER"

@@ -397,3 +397,18 @@ set_caves_id() {
     [[ "$output" != *"Cleaning up temporary files"* ]]
     [ -f "$DEDI_SERVER_DIR/cluster.ini" ]
 }
+
+@test "rerun without in-game clusters shows no error" {
+    make_dedi; stub_sync
+    step5 "2"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"No valid clusters found"* ]]
+    [[ "$output" == *"No in-game clusters found"* ]]
+}
+
+@test "rerun asks for the cluster to update from" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    step5 "2"
+    [[ "$output" == *"Select the in-game cluster to update from:"* ]]
+    [[ "$output" != *"Select a cluster to migrate:"* ]]
+}
