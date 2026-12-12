@@ -8,6 +8,7 @@ load helpers/common
 
 setup() {
     setup_fake_env
+    export DST_GAME_COMM_PREFIX="nogame$$"
     source lib/clusters.sh
 }
 
@@ -211,4 +212,32 @@ file_at() {
   run bash -c 'set -e; source lib/clusters.sh; source lib/clusters.sh; caves_shard_id /nonexistent; echo ok'
   [ "$status" -eq 0 ]
   [ "$output" = "ok" ]
+}
+
+# A process of this user whose argv holds "-cluster <name>" as two words.
+start_cluster_decoy() {
+    bash -c 'sleep 30; :' -cluster "$1" "$TEST_DIR" >/dev/null 2>&1 3>&- &
+    echo "$!" >> "$TEST_DIR/pids"
+    LAST_DECOY=$!
+    return 0
+}
+
+@test "game_world_running finds a process running the in-game cluster" {
+    start_cluster_decoy "Cluster_9$$"
+    run game_world_running "$KLEI_DIR/123/Cluster_9$$"
+    [ "$status" -eq 0 ]
+    [[ "$output" == "$LAST_DECOY "* ]]
+}
+
+@test "game_world_running ignores the dedicated server's own shards" {
+    start_cluster_decoy "$CLUSTER_NAME"
+    run game_world_running "$KLEI_DIR/123/$CLUSTER_NAME"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+}
+
+@test "game_world_running returns 1 when nothing runs" {
+    run game_world_running "$KLEI_DIR/123/Cluster_8$$"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
 }

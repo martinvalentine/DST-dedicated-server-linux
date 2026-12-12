@@ -284,3 +284,57 @@ caves_shard_id() {
     ' "$file" || true
     return 0
 }
+
+# Print the PID of the calling shell and of each of its ancestors, one per line.
+_lineage_pids() {
+    local pid="$$" stat ppid depth
+    for (( depth = 0; depth < 64; depth++ )); do
+        echo "$pid"
+        stat=""
+        { read -r stat < "/proc/$pid/stat"; } 2>/dev/null || return 0
+        # The comm field may hold spaces or parentheses; the fields after
+        # its closing parenthesis are: state, ppid, ...
+        stat="${stat##*) }"
+        read -r _ ppid _ <<< "$stat"
+        if [[ ! "$ppid" =~ ^[0-9]+$ ]] || (( ppid <= 1 )); then
+            return 0
+        fi
+        pid="$ppid"
+    done
+    return 0
+}
+
+# Usage: game_world_running <src_dir>
+# Returns 0 and prints "<pid> <comm>" for the first process of the current
+# user that is the game client (comm starting with $DST_GAME_COMM_PREFIX,
+# default dontstarve_stea) or runs the in-game cluster (argv words
+# "-cluster <basename of src_dir>"). The dedicated server's own shards,
+# the calling script and its ancestors are ignored.
+game_world_running() {
+    local name prefix="${DST_GAME_COMM_PREFIX:-dontstarve_stea}" pid comm
+    local -a words=()
+    local -A skip=()
+    name="$(basename -- "$1")"
+
+    for pid in $(_lineage_pids); do
+        skip[$pid]=1
+    done
+    for pid in $(pgrep -u "$(id -u)" || true); do
+        if [[ -n "${skip[$pid]:-}" ]]; then
+            continue
+        fi
+        comm=""
+        { read -r comm < "/proc/$pid/comm"; } 2>/dev/null || continue
+        words=()
+        { mapfile -d '' -t words < "/proc/$pid/cmdline"; } 2>/dev/null || true
+        if _dst_argv_has_pair -cluster "$CLUSTER_NAME" "${words[@]}"; then
+            continue
+        fi
+        if [[ "$comm" == "$prefix"* ]] \
+            || _dst_argv_has_pair -cluster "$name" "${words[@]}"; then
+            echo "$pid $comm"
+            return 0
+        fi
+    done
+    return 1
+}
