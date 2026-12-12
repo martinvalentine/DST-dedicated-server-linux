@@ -156,9 +156,10 @@ start_fake_server() {
     _fake_env_load_common
     exe="$TEST_DIR/fakebin/$SERVER_EXE_NAME"
     install_fake_exe "$exe"
-    # set -m: a background job of a non-interactive shell would otherwise
-    # start with SIGINT ignored.
-    ( set -m; exec "$exe" -cluster "$cluster" -shard "$shard" ) >/dev/null 2>&1 3>&- &
+    # A background job of a non-interactive shell starts with SIGINT and
+    # SIGQUIT ignored (set -m in the subshell does not undo that); restore
+    # them so the fake shard can be stopped with SIGINT like a real one.
+    ( trap - INT QUIT; exec "$exe" -cluster "$cluster" -shard "$shard" ) >/dev/null 2>&1 3>&- &
     pid=$!
     echo "$pid" >> "$TEST_DIR/pids"
     for i in {1..20}; do

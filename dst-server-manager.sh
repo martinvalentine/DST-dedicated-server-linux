@@ -202,42 +202,109 @@ start_server_background() {
     return 0
 }
 
-# Function to stop server
+# Usage: _pid_shard <pid>
+# Print the word after -shard in the argv of <pid>.
+_pid_shard() {
+    local i
+    local -a words=()
+    { mapfile -d '' -t words < "/proc/$1/cmdline"; } 2>/dev/null || return 1
+    for (( i = 0; i + 1 < ${#words[@]}; i++ )); do
+        if [[ "${words[i]}" == "-shard" ]]; then
+            printf '%s\n' "${words[i + 1]}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Usage: _is_descendant <pid> <ancestor pids...>
+# Returns 0 if <pid> is one of the ancestors or a descendant of one,
+# walking the parent PIDs in /proc/<pid>/stat.
+_is_descendant() {
+    local pid="$1" ancestor stat ppid depth
+    shift
+    for (( depth = 0; depth < 64; depth++ )); do
+        for ancestor in "$@"; do
+            if [[ "$pid" == "$ancestor" ]]; then
+                return 0
+            fi
+        done
+        stat=""
+        { read -r stat < "/proc/$pid/stat"; } 2>/dev/null || return 1
+        # The comm field may hold spaces or parentheses; the fields after
+        # its closing parenthesis are: state, ppid, ...
+        stat="${stat##*) }"
+        read -r _ ppid _ <<< "$stat"
+        if [[ ! "$ppid" =~ ^[0-9]+$ ]] || (( ppid <= 1 )); then
+            return 1
+        fi
+        pid="$ppid"
+    done
+    return 1
+}
+
+# Stop the shards of $CLUSTER_NAME and wait for them to save and exit.
+# Shards running in the tmux session get c_shutdown(true) typed into their
+# console; others get SIGINT. Shards still running after $STOP_TIMEOUT
+# seconds get SIGTERM. Only PIDs from server_pids are ever signalled.
 stop_server() {
-    print_info "Stopping DST server..."
+    local pids pid shard pane_pids="" waited=0 sent
 
-    local master_pid=$(pgrep -f "dontstarve.*Master")
-    local caves_pid=$(pgrep -f "dontstarve.*Caves")
-
-    if [ -n "$master_pid" ]; then
-        print_info "Stopping Master shard (PID: $master_pid)..."
-        kill $master_pid
-    else
-        print_info "Master shard not running"
-    fi
-
-    if [ -n "$caves_pid" ]; then
-        print_info "Stopping Caves shard (PID: $caves_pid)..."
-        kill $caves_pid
-    else
-        print_info "Caves shard not running"
-    fi
-
-    if [ -z "$master_pid" ] && [ -z "$caves_pid" ]; then
+    pids="$(server_pids)"
+    if [[ -z "$pids" ]]; then
         print_info "No server processes found"
         return 0
     fi
 
-    print_info "Waiting for servers to save and exit..."
-    sleep 5
+    if command -v "$TMUX_BIN" >/dev/null 2>&1 \
+        && "$TMUX_BIN" has-session -t "=$TMUX_SESSION" 2>/dev/null; then
+        pane_pids="$("$TMUX_BIN" list-panes -s -t "=$TMUX_SESSION" \
+            -F '#{pane_pid}' 2>/dev/null || true)"
+    fi
 
-    # Check if still running and force kill if needed
-    if pgrep -f dontstarve_dedicated_server > /dev/null; then
-        print_info "Servers still running, forcing shutdown..."
-        pkill -9 -f dontstarve_dedicated_server
+    print_info "Stopping the DST server (cluster $CLUSTER_NAME)..."
+    for pid in $pids; do
+        shard="$(_pid_shard "$pid" || true)"
+        sent=0
+        # shellcheck disable=SC2086  # pane_pids is a list of numbers
+        if [[ -n "$pane_pids" && -n "$shard" ]] && _is_descendant "$pid" $pane_pids; then
+            "$TMUX_BIN" copy-mode -q -t "=$TMUX_SESSION:$shard" >/dev/null 2>&1 || true
+            if "$TMUX_BIN" send-keys -t "=$TMUX_SESSION:$shard" C-u 'c_shutdown(true)' Enter; then
+                print_info "Sent c_shutdown(true) to the ${shard:-?} shard in tmux"
+                sent=1
+            fi
+        fi
+        if (( ! sent )); then
+            print_info "Sending SIGINT to the ${shard:-?} shard (PID $pid)"
+            kill -INT "$pid" 2>/dev/null || true
+        fi
+    done
+
+    print_info "Waiting up to ${STOP_TIMEOUT}s for the shards to save and exit..."
+    while [[ -n "$(server_pids)" ]] && (( waited < STOP_TIMEOUT )); do
+        sleep 1
+        waited=$(( waited + 1 ))
+    done
+
+    pids="$(server_pids)"
+    if [[ -n "$pids" ]]; then
+        for pid in $pids; do
+            kill -TERM "$pid" 2>/dev/null || true
+        done
+        print_warning "Sent SIGTERM after ${STOP_TIMEOUT}s to: ${pids//$'\n'/ }"
+        waited=0
+        while [[ -n "$(server_pids)" ]] && (( waited < 10 )); do
+            sleep 1
+            waited=$(( waited + 1 ))
+        done
+        if [[ -n "$(server_pids)" ]]; then
+            print_error "Shards still running: $(server_pids | tr '\n' ' ')"
+            return 1
+        fi
     fi
 
     print_success "DST server stopped"
+    return 0
 }
 
 # Repair Steam Workshop mod downloads with the shared repair script.

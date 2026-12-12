@@ -181,3 +181,85 @@ FAKE
   [ "$status" -eq 0 ]
   [ "$(grep -c -x -F "$SERVER_DIR/bin64" "$TEST_DIR/tmux.args")" -eq 2 ]
 }
+
+# Usage: start_pane_with_shards
+# Start a stand-in for a tmux pane process whose children are fake Master
+# and Caves shards. Writes the pane PID to $TEST_DIR/pane.pid and each
+# shard PID to $TEST_DIR/pid.<shard>.
+start_pane_with_shards() {
+  local exe="$TEST_DIR/fakebin/$SERVER_EXE_NAME" shard
+  install_fake_exe "$exe"
+  bash -c '"$1" -cluster "$2" -shard Master & "$1" -cluster "$2" -shard Caves & wait' \
+    pane "$exe" "$CLUSTER_NAME" "$TEST_DIR" >/dev/null 2>&1 3>&- &
+  echo "$!" > "$TEST_DIR/pane.pid"; echo "$!" >> "$TEST_DIR/pids"
+  wait_for_pids 2
+  for shard in Master Caves; do server_pids "$shard" > "$TEST_DIR/pid.$shard"; done
+}
+
+@test "stop sends c_shutdown(true) to tmux windows of tmux-run shards" {
+  start_pane_with_shards
+  stub_cmd tmux 'case "$1" in
+  has-session) exit 0 ;;
+  list-panes) cat "$TEST_DIR/pane.pid" ;;
+  copy-mode) exit 1 ;;
+  send-keys) echo "$*" >> "$TEST_DIR/tmux.log"; kill -TERM "$(cat "$TEST_DIR/pid.${3##*:}")" ;;
+  *) echo "$*" >> "$TEST_DIR/tmux.log" ;;
+esac'
+  run stop_server
+  [ "$status" -eq 0 ]
+  grep -q -F "=$TMUX_SESSION:Master C-u c_shutdown(true) Enter" "$TEST_DIR/tmux.log"
+  grep -q -F "=$TMUX_SESSION:Caves C-u c_shutdown(true) Enter" "$TEST_DIR/tmux.log"
+  [[ "$output" != *"SIGTERM"* && "$output" != *"SIGINT"* ]]
+  [ -z "$(server_pids)" ]
+}
+
+@test "stop uses SIGINT when the session exists but shards are not in it" {
+  start_fake_server Master; start_fake_server Caves
+  start_decoy "unrelated pane"; unrelated="$(tail -n 1 "$TEST_DIR/pids")"
+  stub_cmd tmux "case \"\$1\" in
+  has-session) exit 0 ;;
+  list-panes) echo $unrelated ;;
+  *) echo \"\$*\" >> \"\$TEST_DIR/tmux.log\" ;;
+esac"
+  run stop_server
+  [ "$status" -eq 0 ]
+  [ -z "$(server_pids)" ]
+  ! grep -q send-keys "$TEST_DIR/tmux.log" 2>/dev/null
+  [[ "$output" == *"SIGINT"* && "$output" != *"SIGTERM"* ]]
+  kill -0 "$unrelated"
+}
+
+@test "stop never signals wrapper processes" {
+  start_decoy "./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master; exec bash"
+  decoy="$(tail -n 1 "$TEST_DIR/pids")"
+  start_fake_server Master
+  run stop_server
+  [ "$status" -eq 0 ]; [ -z "$(server_pids)" ]
+  kill -0 "$decoy"
+}
+
+@test "stop leaves other clusters running" {
+  start_fake_server Master; start_fake_server Master "${CLUSTER_NAME}2"
+  other="$(CLUSTER_NAME="${CLUSTER_NAME}2" server_pids)"
+  run stop_server
+  [ "$status" -eq 0 ]; [ -z "$(server_pids)" ]
+  kill -0 "$other"
+}
+
+@test "stop falls back to SIGTERM after STOP_TIMEOUT" {
+  exe="$TEST_DIR/stubborn/$SERVER_EXE_NAME"; mkdir -p "$(dirname "$exe")"
+  printf '#!/bin/bash\ntrap "" INT; trap "exit 0" TERM; while :; do sleep 0.1; done\n' > "$exe"
+  chmod +x "$exe"
+  ( exec "$exe" -cluster "$CLUSTER_NAME" -shard Master ) >/dev/null 2>&1 3>&- &
+  echo "$!" >> "$TEST_DIR/pids"
+  wait_for_pids 1
+  STOP_TIMEOUT=2
+  run stop_server
+  [[ "$output" == *"SIGTERM"* ]]
+  [ "$status" -eq 0 ]; [ -z "$(server_pids)" ]
+}
+
+@test "stop with nothing running returns 0" {
+  run stop_server
+  [ "$status" -eq 0 ]; [[ "$output" == *"No server processes found"* ]]
+}
