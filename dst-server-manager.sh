@@ -166,87 +166,13 @@ stop_server() {
 
 # Function to fix Steam Workshop directories
 fix_workshop() {
-    print_info "Fixing Steam Workshop directory structure..."
-    
-    local steam_content_dir="$SERVER_DIR/steamapps"
-    local workshop_dir="$steam_content_dir/workshop"
-    local dst_workshop_id="322330"  # Workshop uses the game's app ID
-    local dst_app_id="343050"
-    
-    # Create required directories
-    local workshop_dirs=(
-        "$steam_content_dir"
-        "$workshop_dir"
-        "$workshop_dir/content"
-        "$workshop_dir/content/$dst_workshop_id"
-        "$workshop_dir/downloads"
-        "$workshop_dir/temp"
-        "$steam_content_dir/downloading"
-        "$steam_content_dir/temp"
-    )
-    
-    for dir in "${workshop_dirs[@]}"; do
-        if [[ ! -d "$dir" ]]; then
-            if mkdir -p "$dir"; then
-                print_success "Created: $dir"
-            else
-                print_error "Failed to create: $dir"
-            fi
-        else
-            print_info "Exists: $dir"
-        fi
-    done
-    
-    # Create workshop manifest file
-    local acf_file="$workshop_dir/appworkshop_$dst_workshop_id.acf"
-    if [[ ! -f "$acf_file" ]]; then
-        cat > "$acf_file" << EOF
-"AppWorkshop"
-{
-	"appid"		"$dst_workshop_id"
-	"SizeOnDisk"		"0"
-	"NeedsUpdate"		"0"
-	"NeedsDownload"		"0"
-	"TimeLastUpdated"		"0"
-	"TimeLastAppRan"		"0"
-	"WorkshopItemsInstalled"
-	{
-	}
-	"WorkshopItemDetails"
-	{
-	}
-}
-EOF
-        print_success "Created workshop manifest"
+    print_info "Repairing Steam Workshop downloads..."
+    if bash "$SCRIPT_DIR/scripts/fix-steam-workshop.sh"; then
+        print_info "Restart both shards for changes to take effect."
+    else
+        print_error "Workshop repair failed"
+        return 1
     fi
-    
-    # Create library folders manifest
-    local library_file="$steam_content_dir/libraryfolders.vdf"
-    if [[ ! -f "$library_file" ]]; then
-        cat > "$library_file" << EOF
-"libraryfolders"
-{
-	"0"
-	{
-		"path"		"$SERVER_DIR"
-		"label"		""
-		"contentid"		"0"
-		"totalsize"		"0"
-		"update_clean_bytes_tally"		"0"
-		"time_last_update_corruption"		"0"
-		"apps"
-		{
-			"$dst_app_id"		"0"
-		}
-	}
-}
-EOF
-        print_success "Created library manifest"
-    fi
-    
-    echo
-    print_success "Steam Workshop directories are ready!"
-    print_info "Restart the server for changes to take effect."
 }
 
 # Function to check server status
