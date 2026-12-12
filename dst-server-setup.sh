@@ -547,6 +547,7 @@ step_configure_auth() {
     print_step 6 "Configuring Server Authentication"
     
     local token_file="$DEDI_SERVER_DIR/cluster_token.txt"
+    local have_token=0
     
     # Check if token file already exists
     if [[ -f "$token_file" ]]; then
@@ -554,11 +555,9 @@ step_configure_auth() {
         if confirm "Keep existing token?"; then
             print_success "Using existing token"
             return 0
-        else
-            # User wants to replace the token
-            print_info "Replacing existing token..."
-            rm "$token_file"
         fi
+        # The old token stays until a new one is written
+        have_token=1
     fi
     
     # Display instructions for obtaining a token
@@ -574,20 +573,27 @@ step_configure_auth() {
     echo
     
     # Prompt user to enter token
-    local token
-    read -rp "Paste your cluster token: " token
+    local token=""
+    read -rp "Paste your cluster token: " token || true
     
     # Validate token is not empty
     if [[ -z "$token" ]]; then
+        if (( have_token )); then
+            print_warning "No token entered, keeping the existing token"
+            return 0
+        fi
         print_error "Token cannot be empty"
         return 1
     fi
     
-    # Save token to file
-    if echo "$token" > "$token_file"; then
+    # Write through a private temp file so the token is never world-readable
+    # and a failed write leaves the old token in place
+    local tmp="$token_file.tmp.$$"
+    if ( umask 077; printf '%s\n' "$token" > "$tmp" ) && mv -f "$tmp" "$token_file"; then
         print_success "Token saved to $token_file"
         return 0
     else
+        rm -f -- "$tmp"
         print_error "Failed to save token to $token_file"
         return 1
     fi

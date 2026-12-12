@@ -232,3 +232,44 @@ migrate_tmp_left() {
     [ ! -f "$DEDI_SERVER_DIR/cluster.ini" ]
     [ -z "$(compgen -G "$DEDI_SERVER_DIR.leftover-*" || true)" ]
 }
+
+# Usage: step6 <stdin text>   — "Keep existing token?" answered no
+step6() {
+    run bash -c 'source "$1"; confirm() { return 1; }; step_configure_auth' _ "$WIZARD" <<< "$1"
+}
+
+@test "declining to keep the token and entering nothing keeps it" {
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "old-token" > "$DEDI_SERVER_DIR/cluster_token.txt"
+    step6 ""
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"No token entered, keeping the existing token"* ]]
+    [ "$(cat "$DEDI_SERVER_DIR/cluster_token.txt")" = "old-token" ]
+}
+
+@test "a new token replaces the old one with mode 600" {
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "old-token" > "$DEDI_SERVER_DIR/cluster_token.txt"
+    step6 "new-token"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEDI_SERVER_DIR/cluster_token.txt")" = "new-token" ]
+    [ "$(stat -c %a "$DEDI_SERVER_DIR/cluster_token.txt")" = "600" ]
+    [[ "$output" != *"new-token"* ]]
+    [ -z "$(compgen -G "$DEDI_SERVER_DIR/cluster_token.txt.tmp.*" || true)" ]
+}
+
+@test "a first token is written with mode 600" {
+    mkdir -p "$DEDI_SERVER_DIR"
+    step6 "first-token"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEDI_SERVER_DIR/cluster_token.txt")" = "first-token" ]
+    [ "$(stat -c %a "$DEDI_SERVER_DIR/cluster_token.txt")" = "600" ]
+}
+
+@test "an empty first token fails without creating a file" {
+    mkdir -p "$DEDI_SERVER_DIR"
+    step6 ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Token cannot be empty"* ]]
+    [ ! -e "$DEDI_SERVER_DIR/cluster_token.txt" ]
+}
