@@ -404,7 +404,20 @@ _migrate_existing_cluster() {
         return 1
     fi
 
+    local -A before=()
+    local backup config_backup=""
+    for backup in "$DEDI_SERVER_DIR".backup-*; do
+        before[$backup]=1
+    done
+
     _run_sync config "$source_cluster" || rc=$?
+
+    # The backup config made holds the settings from before this run
+    for backup in "$DEDI_SERVER_DIR".backup-*; do
+        if [[ -d "$backup" && -z "${before[$backup]:-}" ]]; then
+            config_backup="$backup"
+        fi
+    done
     case "$rc" in
         0) ;;
         3)
@@ -440,7 +453,11 @@ _migrate_existing_cluster() {
             ;;
     esac
     print_warning "Settings and mods now come from $source_cluster; the world was not replaced"
-    print_info "The backup printed above holds the previous settings"
+    if [[ -n "$config_backup" ]]; then
+        print_info "Previous settings are in: $config_backup"
+    else
+        print_info "The first backup printed above holds the previous settings"
+    fi
     return 1
 }
 

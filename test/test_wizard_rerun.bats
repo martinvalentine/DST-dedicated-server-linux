@@ -431,3 +431,22 @@ set_caves_id() {
     [[ "$output" == *"has no Caves save"* ]]
     [ ! -e "$TEST_DIR/sync.log" ]
 }
+
+@test "rerun names the backup made before the settings changed" {
+    make_dedi; make_game_cluster "$GAME"
+    cat > "$repo/scripts/sync-cluster.sh" <<'EOF'
+#!/bin/bash
+echo "$1" >> "$TEST_DIR/sync.log"
+if [[ "$1" == config ]]; then
+    mkdir "$KLEI_DIR/$CLUSTER_NAME.backup-20260101-000000"
+    exit 0
+fi
+mkdir "$KLEI_DIR/$CLUSTER_NAME.backup-20260101-000000-2"
+exit 1
+EOF
+    step5 "3"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Previous settings are in: $DEDI_SERVER_DIR.backup-20260101-000000"* ]]
+    [[ "$output" != *"Previous settings are in: $DEDI_SERVER_DIR.backup-20260101-000000-2"* ]]
+    [[ "$output" != *"The backup printed above"* ]]
+}
