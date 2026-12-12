@@ -406,6 +406,12 @@ _migrate_existing_cluster() {
     fi
     source_cluster="$SELECTED_CLUSTER"
 
+    # Choice 3 runs config then save; refuse now what save would refuse
+    # later, so a failed save never leaves new settings on the old world.
+    if [[ "$choice" == "3" ]] && ! _check_world_replaceable "$source_cluster"; then
+        return 1
+    fi
+
     _run_sync config "$source_cluster" || rc=$?
     case "$rc" in
         0) ;;
@@ -436,13 +442,38 @@ _migrate_existing_cluster() {
             ;;
         2)
             print_error "Stop the server and close the in-game world, then run the wizard again"
-            return 1
             ;;
         *)
             print_error "World sync failed (exit $rc)"
-            return 1
             ;;
     esac
+    print_warning "Settings and mods now come from $source_cluster; the world was not replaced"
+    print_info "The backup printed above holds the previous settings"
+    return 1
+}
+
+# Usage: _check_world_replaceable <source_cluster_dir>
+# Returns 1, with the reason, when sync-cluster.sh save would refuse:
+# different Caves shard ids or files left by an earlier sync.
+_check_world_replaceable() {
+    local source_cluster="$1" src_id dst_id shard suffix dir
+    src_id="$(caves_shard_id "$source_cluster")"
+    dst_id="$(caves_shard_id "$DEDI_SERVER_DIR")"
+    if [[ "$src_id" != "$dst_id" ]]; then
+        print_error "The Caves shard ids differ (in-game: ${src_id:-none}, server: ${dst_id:-none})"
+        print_info "Make the [SHARD] id in both Caves/server.ini files match first; nothing was changed"
+        return 1
+    fi
+    for shard in Master Caves; do
+        for suffix in sync-tmp sync-old; do
+            dir="$DEDI_SERVER_DIR/$shard/save.$suffix"
+            if [[ -e "$dir" || -L "$dir" ]]; then
+                print_error "Found $dir from an earlier sync; move it away first"
+                return 1
+            fi
+        done
+    done
+    return 0
 }
 
 # Usage: _unique_leftover_path

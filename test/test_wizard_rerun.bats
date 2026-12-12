@@ -273,3 +273,55 @@ step6() {
     [[ "$output" == *"Token cannot be empty"* ]]
     [ ! -e "$DEDI_SERVER_DIR/cluster_token.txt" ]
 }
+
+# Usage: set_caves_id <cluster_dir> <id>
+set_caves_id() {
+    printf '[SHARD]\nis_master = false\nid = %s\n' "$2" > "$1/Caves/server.ini"
+    return 0
+}
+
+@test "rerun choice 3 refuses before any change when the Caves ids differ" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    set_caves_id "$DEDI_SERVER_DIR" 111
+    set_caves_id "$GAME" 222
+    sum="$(tree_sum "$DEDI_SERVER_DIR")"
+    step5 "3"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"The Caves shard ids differ"* ]]
+    [ ! -e "$TEST_DIR/sync.log" ]
+    [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$sum" ]
+}
+
+@test "rerun choice 3 runs when the Caves ids match" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    set_caves_id "$DEDI_SERVER_DIR" 111
+    set_caves_id "$GAME" 111
+    step5 "3"
+    [ "$status" -eq 0 ]
+    [ "$(wc -l < "$TEST_DIR/sync.log")" -eq 2 ]
+}
+
+@test "rerun choice 2 runs even when the Caves ids differ" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    set_caves_id "$DEDI_SERVER_DIR" 111
+    set_caves_id "$GAME" 222
+    step5 "2"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_DIR/sync.log")" = "config --source $GAME" ]
+}
+
+@test "rerun choice 3 refuses before any change when an earlier sync left files" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    mkdir -p "$DEDI_SERVER_DIR/Master/save.sync-old"
+    step5 "3"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"save.sync-old"* ]]
+    [ ! -e "$TEST_DIR/sync.log" ]
+}
+
+@test "rerun says the settings changed when save fails after config" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync 0 1
+    step5 "3"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Settings and mods now come from $GAME"* ]]
+}
