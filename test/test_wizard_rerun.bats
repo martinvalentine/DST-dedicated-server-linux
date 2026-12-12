@@ -325,3 +325,36 @@ set_caves_id() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"Settings and mods now come from $GAME"* ]]
 }
+
+@test "first migration puts the leftovers back when the final move fails" {
+    make_game_cluster "$GAME"
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "stray" > "$DEDI_SERVER_DIR/stray.txt"
+    real_mv="$(command -v mv)"
+    stub_cmd mv "for a in \"\$@\"; do case \"\$a\" in *migrate-tmp*) exit 1 ;; esac; done; exec '$real_mv' \"\$@\""
+    step5 ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Put the existing files back"* ]]
+    [ -z "$(migrate_tmp_left)" ]
+    [ "$(cat "$DEDI_SERVER_DIR/stray.txt")" = "stray" ]
+    [ ! -f "$DEDI_SERVER_DIR/cluster.ini" ]
+    [ -z "$(compgen -G "$DEDI_SERVER_DIR.leftover-*" || true)" ]
+}
+
+@test "first migration removes its temporary copy when interrupted" {
+    make_game_cluster "$GAME"
+    real_cp="$(command -v cp)"
+    stub_cmd cp "for a in \"\$@\"; do case \"\$a\" in *migrate-tmp*) kill -TERM \$PPID; sleep 5; exit 1 ;; esac; done; exec '$real_cp' \"\$@\""
+    run bash -c 'source "$1"; trap cleanup EXIT; trap handle_interrupt INT TERM; step_migrate_cluster' _ "$WIZARD" < /dev/null
+    [ "$status" -ne 0 ]
+    [ -z "$(migrate_tmp_left)" ]
+    [ ! -f "$DEDI_SERVER_DIR/cluster.ini" ]
+}
+
+@test "a successful first migration leaves nothing for the exit cleanup" {
+    make_game_cluster "$GAME"
+    run bash -c 'source "$1"; trap cleanup EXIT; step_migrate_cluster' _ "$WIZARD" < /dev/null
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"Cleaning up temporary files"* ]]
+    [ -f "$DEDI_SERVER_DIR/cluster.ini" ]
+}

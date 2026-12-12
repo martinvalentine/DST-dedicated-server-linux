@@ -476,12 +476,12 @@ _check_world_replaceable() {
     return 0
 }
 
-# Usage: _unique_leftover_path
-# Print $DEDI_SERVER_DIR.leftover-YYYYMMDD-HHMMSS, with -2, -3... appended
-# when that name is taken.
+# Usage: _unique_leftover_path <dir>
+# Print <dir>.leftover-YYYYMMDD-HHMMSS, with -2, -3... appended when that
+# name is taken.
 _unique_leftover_path() {
     local base n=2 path
-    base="$DEDI_SERVER_DIR.leftover-$(date +%Y%m%d-%H%M%S)"
+    base="$1.leftover-$(date +%Y%m%d-%H%M%S)"
     path="$base"
     while [[ -e "$path" || -L "$path" ]]; do
         path="$base-$n"
@@ -490,6 +490,10 @@ _unique_leftover_path() {
     printf '%s\n' "$path"
     return 0
 }
+
+# Temporary copy of the current first migration; _discard_migrate_tmp
+# removes only this path.
+MIGRATE_TMP=""
 
 # First run: copy the selected in-game cluster to $DEDI_SERVER_DIR.
 # The copy goes to a temp dir next to it and is moved into place only when
@@ -500,7 +504,7 @@ _migrate_first_cluster() {
         return 1
     fi
     local source_cluster="$SELECTED_CLUSTER"
-    local found tmp leftover="" shard
+    local found dest tmp leftover="" shard
 
     echo
     print_info "Migrating $SELECTED_CLUSTER_LABEL..."
@@ -512,46 +516,53 @@ _migrate_first_cluster() {
         return 1
     fi
 
-    tmp="$KLEI_DIR/.$CLUSTER_NAME.migrate-tmp.$$"
-    if ! mkdir "$tmp"; then
+    dest="$DEDI_SERVER_DIR"
+
+    tmp="$(dirname -- "$dest")/.$(basename -- "$dest").migrate-tmp.$$"
+    if ! mkdir -- "$tmp"; then
         print_error "Could not create the temporary directory: $tmp"
         return 1
     fi
+    MIGRATE_TMP="$tmp"
+    # An interrupt exits through cleanup, which removes it
+    register_temp_dir "$tmp"
 
     if ! cp -a "$source_cluster/." "$tmp/"; then
         print_error "Failed to copy cluster data"
         print_info "Check permissions and disk space"
-        _discard_migrate_tmp "$tmp"
+        _discard_migrate_tmp
         return 1
     fi
     for shard in cluster.ini Master Caves; do
         if [[ ! -e "$tmp/$shard" ]]; then
             print_error "The copied cluster is missing $shard"
-            _discard_migrate_tmp "$tmp"
+            _discard_migrate_tmp
             return 1
         fi
     done
 
-    if [[ -d "$DEDI_SERVER_DIR" ]] && ! rmdir "$DEDI_SERVER_DIR" 2>/dev/null; then
-        leftover="$(_unique_leftover_path)"
-        if ! mv -T "$DEDI_SERVER_DIR" "$leftover"; then
-            print_error "Could not move the existing files aside: $DEDI_SERVER_DIR"
-            _discard_migrate_tmp "$tmp"
+    if [[ -d "$dest" ]] && ! rmdir -- "$dest" 2>/dev/null; then
+        leftover="$(_unique_leftover_path "$dest")"
+        if ! mv -T -- "$dest" "$leftover"; then
+            print_error "Could not move the existing files aside: $dest"
+            _discard_migrate_tmp
             return 1
         fi
         print_warning "Moved existing files aside to: $leftover"
     fi
 
-    if ! mv -T "$tmp" "$DEDI_SERVER_DIR"; then
+    if ! mv -T -- "$tmp" "$dest"; then
         print_error "Could not move the copied cluster into place"
-        _discard_migrate_tmp "$tmp"
-        if [[ -n "$leftover" ]] && mv -T "$leftover" "$DEDI_SERVER_DIR"; then
-            print_info "Put the existing files back in $DEDI_SERVER_DIR"
+        _discard_migrate_tmp
+        if [[ -n "$leftover" ]] && mv -T -- "$leftover" "$dest"; then
+            print_info "Put the existing files back in $dest"
         elif [[ -n "$leftover" ]]; then
             print_error "The existing files are still in: $leftover"
         fi
         return 1
     fi
+    MIGRATE_TMP=""
+    _unregister_temp_dir "$tmp"
 
     echo
     print_success "Cluster migrated successfully!"
@@ -560,14 +571,15 @@ _migrate_first_cluster() {
     return 0
 }
 
-# Usage: _discard_migrate_tmp <dir>
-# Remove this run's temporary copy; refuses any other path.
+# Usage: _discard_migrate_tmp
+# Remove this run's temporary copy ($MIGRATE_TMP) and nothing else.
 _discard_migrate_tmp() {
-    local dir="$1"
-    if [[ -n "$dir" && "$dir" == "$KLEI_DIR/.$CLUSTER_NAME.migrate-tmp.$$" && -d "$dir" ]]; then
-        chmod -R u+rwX "$dir" 2>/dev/null || true
+    local dir="$MIGRATE_TMP"
+    if [[ -n "$dir" && "$dir" == *"/."*".migrate-tmp.$$" && -d "$dir" && ! -L "$dir" ]]; then
+        chmod -R u+rwX -- "$dir" 2>/dev/null || true
         rm -rf -- "$dir"
     fi
+    MIGRATE_TMP=""
     return 0
 }
 
@@ -801,6 +813,20 @@ register_temp_file() {
 # Usage: register_temp_dir "/path/to/dir"
 register_temp_dir() {
     TEMP_DIRS+=("$1")
+}
+
+# Usage: _unregister_temp_dir "/path/to/dir"
+# Forget a registered directory that was moved into place.
+_unregister_temp_dir() {
+    local dir
+    local -a kept=()
+    for dir in "${TEMP_DIRS[@]}"; do
+        if [[ "$dir" != "$1" ]]; then
+            kept+=("$dir")
+        fi
+    done
+    TEMP_DIRS=("${kept[@]}")
+    return 0
 }
 
 # Cleanup function - removes all registered temporary files and directories
