@@ -11,6 +11,7 @@ set -e
 readonly DST_APP_ID="343050"
 readonly STEAMCMD_AUR="https://aur.archlinux.org/steamcmd.git"
 readonly KLEI_TOKEN_URL="https://accounts.klei.com/account/game/servers?game=DontStarveTogether"
+readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Paths (using $HOME for portability)
 readonly SERVER_DIR="$HOME/steamapps/DST"
@@ -487,6 +488,15 @@ step_configure_mods() {
     print_info "The server will download mods from Steam Workshop on startup"
     echo
     
+    # Refresh Steam client libraries from SteamCMD. The bundled DST libraries
+    # can fail Workshop downloads with ODPF error 16 on Linux.
+    if [[ -x "$SCRIPT_DIR/scripts/fix-steam-workshop.sh" ]]; then
+        bash "$SCRIPT_DIR/scripts/fix-steam-workshop.sh"
+    else
+        print_error "Workshop repair script not found"
+        return 1
+    fi
+
     # Create Steam Workshop directory structure to prevent download errors
     # Without these directories, the server fails with:
     # "Staging library folder not found" / "Install library folder not found"
