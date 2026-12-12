@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests for scripts/fix-steam-workshop.sh and its root wrapper.
+# Tests for scripts/fix-steam-workshop.sh.
 
 load helpers/common
 
@@ -37,13 +37,6 @@ teardown() {
   [[ "$output" == *dst-server-setup.sh* ]]
 }
 
-@test "root wrapper is executable and forwards to scripts/" {
-  [ -x ./fix-steam-workshop.sh ]
-  run ./fix-steam-workshop.sh
-  [ "$status" -eq 0 ]
-  [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = "new64" ]
-}
-
 @test "fix script leaves mods/workshop-* untouched" {
   mkdir -p "$SERVER_DIR/mods/workshop-1"
   echo "x" > "$SERVER_DIR/mods/workshop-1/modinfo.lua"
@@ -52,15 +45,10 @@ teardown() {
   [ -f "$SERVER_DIR/mods/workshop-1/modinfo.lua" ]
 }
 
-@test "fix scripts work through a symlink" {
+@test "fix script works through a symlink" {
   mkdir -p "$TEST_DIR/links"
   ln -s "$PWD/scripts/fix-steam-workshop.sh" "$TEST_DIR/links/fix"
-  ln -s "$PWD/fix-steam-workshop.sh" "$TEST_DIR/links/fix-root"
   run "$TEST_DIR/links/fix"
-  [ "$status" -eq 0 ]
-  [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = "new64" ]
-  make_server_libs old64 old32
-  run "$TEST_DIR/links/fix-root"
   [ "$status" -eq 0 ]
   [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = "new64" ]
 }
