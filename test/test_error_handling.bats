@@ -5,15 +5,24 @@
 
 # Load the script for testing
 setup() {
-    # Source the script to access functions
-    source dst-server-setup.sh
-    
+    # Drop exported path overrides and use a test HOME, so nothing here
+    # reaches a real install or the host's system SteamCMD.
+    unset SERVER_DIR KLEI_DIR CLUSTER_NAME DEDI_SERVER_DIR SERVER_MODS_DIR STEAMCMD_DIR
+
     # Create temporary test directory
     TEST_DIR=$(mktemp -d)
     export DST_TEST_MODE=1
+    export DST_SYSTEM_STEAMCMD_DIR="$TEST_DIR/none"
+    export ORIGINAL_HOME="$HOME"
+    export HOME="$TEST_DIR/home"
+    mkdir -p "$HOME"
+
+    # Source the script to access functions
+    source dst-server-setup.sh
 }
 
 teardown() {
+    export HOME="$ORIGINAL_HOME"
     # Clean up test directory
     rm -rf "$TEST_DIR"
 }

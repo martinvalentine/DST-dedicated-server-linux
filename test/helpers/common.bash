@@ -28,7 +28,8 @@ setup_fake_env() {
     export HOME="${1:-$TEST_DIR/home}"
     mkdir -p "$HOME"
 
-    unset SERVER_DIR KLEI_DIR DEDI_SERVER_DIR SERVER_MODS_DIR STEAMCMD_DIR \
+    # Exported path overrides must never reach a real install.
+    unset SERVER_DIR KLEI_DIR CLUSTER_NAME DEDI_SERVER_DIR SERVER_MODS_DIR STEAMCMD_DIR \
         TMUX TMUX_BIN _DST_COMMON_LOADED _DST_MODS_LOADED _DST_CLUSTERS_LOADED
 
     export CLUSTER_NAME="TestCluster$$"
