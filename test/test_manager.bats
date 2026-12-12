@@ -458,3 +458,41 @@ echo stock > "$2/mods/dedicated_server_mods_setup.lua"'
   [ "$status" -eq 1 ]
   [ "$(cat "$TEST_DIR/manager.log")" = "start-bg" ]
 }
+
+# Usage: sync_recorder_repo
+# Copy the manager into $TEST_DIR/repo with a sync-cluster.sh that only
+# records its arguments.
+sync_recorder_repo() {
+  repo="$TEST_DIR/repo"; mkdir -p "$repo"
+  cp -r ./dst-server-manager.sh ./lib ./scripts "$repo/"
+  printf '#!/bin/bash\necho "$*" >> "$TEST_DIR/sync.log"\n' > "$repo/scripts/sync-cluster.sh"
+}
+
+@test "menu 8 runs the sync script with the chosen mode" {
+  sync_recorder_repo
+  run bash "$repo/dst-server-manager.sh" <<< $'8\nconfig\n\n8\nsave\n\n0'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_DIR/sync.log")" = $'config\nsave' ]
+  [[ "$output" != *"Not available yet"* ]]
+}
+
+@test "menu 8 rejects an unknown sync mode" {
+  sync_recorder_repo
+  run bash "$repo/dst-server-manager.sh" <<< $'8\nbogus\n\n0'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Invalid choice: bogus"* ]]
+  [ ! -e "$TEST_DIR/sync.log" ]
+}
+
+@test "menu 8 config syncs a discovered in-game cluster" {
+  export DST_GAME_COMM_PREFIX="nogame$$"
+  src="$KLEI_DIR/123/Cluster_7$$"
+  mkdir -p "$src/Master" "$src/Caves" "$DEDI_SERVER_DIR/Master" "$DEDI_SERVER_DIR/Caves"
+  printf '[NETWORK]\ncluster_name = From Game\n' > "$src/cluster.ini"
+  printf '[NETWORK]\ncluster_name = Old\n\n[SHARD]\nmaster_port = 10999\n' \
+    > "$DEDI_SERVER_DIR/cluster.ini"
+  run bash ./dst-server-manager.sh <<< $'8\nconfig\ny\n\n0'
+  [ "$status" -eq 0 ]
+  grep -qx 'cluster_name = From Game' "$DEDI_SERVER_DIR/cluster.ini"
+  grep -qx 'master_port = 10999' "$DEDI_SERVER_DIR/cluster.ini"
+}

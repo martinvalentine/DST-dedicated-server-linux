@@ -28,11 +28,6 @@ USAGE
     return 0
 }
 
-not_available_yet() {
-    print_warning "Not available yet"
-    return 1
-}
-
 # Usage: check_mods
 # Read-only check of the configured Workshop mods: the install state per
 # shard and the failed downloads recorded in the shard logs. Returns 0 when
@@ -472,6 +467,27 @@ fix_workshop() {
     return 0
 }
 
+# Ask whether to sync the settings or the saves of an in-game cluster and
+# run scripts/sync-cluster.sh with the answer; returns its exit status.
+sync_cluster() {
+    local mode
+    echo "Sync from an in-game cluster:"
+    echo "  config  Copy settings and mods (server.ini and the token are kept)"
+    echo "  save    Replace the server's world with the in-game save"
+    if ! read -rp "Sync what? [config/save]: " mode; then
+        echo
+        return 1
+    fi
+    case "$mode" in
+        config|save) ;;
+        *)
+            print_error "Invalid choice: $mode"
+            return 1
+            ;;
+    esac
+    bash "$DST_REPO_DIR/scripts/sync-cluster.sh" "$mode"
+}
+
 # Show the running shards of $CLUSTER_NAME and where their logs are.
 status_server() {
     local shard pids
@@ -549,7 +565,7 @@ run_menu() {
             5) status_server ;;
             6) check_mods ;;
             7) update_server ;;
-            8) not_available_yet ;;
+            8) sync_cluster ;;
             9) fix_workshop ;;
             10) view_log Master ;;
             11) view_log Caves ;;
