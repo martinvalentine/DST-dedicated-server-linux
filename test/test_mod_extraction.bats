@@ -365,3 +365,30 @@ create_modoverrides() {
     [ "$status" -eq 0 ]
     [ -z "$output" ]
 }
+
+# Regenerating the setup file must keep collection subscriptions
+@test "step 7 keeps ServerModCollectionSetup lines" {
+    local setup_file="$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
+    {
+        echo '-- hand-written'
+        echo 'ServerModCollectionSetup("999")'
+        echo 'ServerModSetup("111")'
+    } > "$setup_file"
+    create_modoverrides "Master" "1185229307"
+
+    run step_configure_mods
+
+    [ "$status" -eq 0 ]
+    grep -q '^ServerModCollectionSetup("999")$' "$setup_file"
+    grep -q '^ServerModSetup("1185229307")$' "$setup_file"
+}
+
+# The legacy steamapps/workshop tree is no longer created
+@test "step 7 does not create steamapps/workshop" {
+    create_modoverrides "Master" "1185229307"
+
+    run step_configure_mods
+
+    [ "$status" -eq 0 ]
+    [ ! -e "$SERVER_DIR/steamapps/workshop" ]
+}

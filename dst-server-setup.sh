@@ -415,7 +415,7 @@ step_configure_auth() {
 
 # Step 7: Configure Mods
 # Parses modoverrides.lua from both shards and generates dedicated_server_mods_setup.lua
-# Also creates Steam Workshop directory structure to prevent download errors
+# Also runs scripts/fix-steam-workshop.sh so Workshop mod downloads work
 # Returns: 0 on success (even if no mods found), 1 on failure
 step_configure_mods() {
     print_step 7 "Configuring Mods"
@@ -431,116 +431,26 @@ step_configure_mods() {
     print_info "The server will download mods from Steam Workshop on startup"
     echo
     
-    # Refresh Steam client libraries from SteamCMD. The bundled DST libraries
-    # can fail Workshop downloads with ODPF error 16 on Linux.
-    if [[ -x "$SCRIPT_DIR/scripts/fix-steam-workshop.sh" ]]; then
-        bash "$SCRIPT_DIR/scripts/fix-steam-workshop.sh"
-    else
-        print_error "Workshop repair script not found"
-        return 1
-    fi
-
-    # Create Steam Workshop directory structure to prevent download errors
-    # Without these directories, the server fails with:
-    # "Staging library folder not found" / "Install library folder not found"
-    print_info "Setting up Steam Workshop directory structure..."
+    # Refresh the Steam client libraries and create the ugc_mods directories
+    # the shards download Workshop mods into (bundled libraries can fail
+    # Workshop downloads on Linux)
+    bash "$SCRIPT_DIR/scripts/fix-steam-workshop.sh" || return 1
+    echo
     
-    local steam_content_dir="$SERVER_DIR/steamapps"
-    local workshop_dir="$steam_content_dir/workshop"
-    local dst_workshop_id="322330"  # Workshop uses the game's app ID
-    
-    local workshop_dirs=(
-        "$steam_content_dir"
-        "$workshop_dir"
-        "$workshop_dir/content"
-        "$workshop_dir/content/$dst_workshop_id"
-        "$workshop_dir/downloads"
-        "$workshop_dir/temp"
-        "$steam_content_dir/downloading"
-        "$steam_content_dir/temp"
-    )
-    
-    for dir in "${workshop_dirs[@]}"; do
-        if [[ ! -d "$dir" ]]; then
-            mkdir -p "$dir" 2>/dev/null || true
-        fi
-    done
-    
-    # Create workshop manifest file if it doesn't exist
-    local acf_file="$workshop_dir/appworkshop_$dst_workshop_id.acf"
-    if [[ ! -f "$acf_file" ]]; then
-        cat > "$acf_file" << EOF
-"AppWorkshop"
-{
-	"appid"		"$dst_workshop_id"
-	"SizeOnDisk"		"0"
-	"NeedsUpdate"		"0"
-	"NeedsDownload"		"0"
-	"TimeLastUpdated"		"0"
-	"TimeLastAppRan"		"0"
-	"WorkshopItemsInstalled"
-	{
-	}
-	"WorkshopItemDetails"
-	{
-	}
-}
-EOF
-    fi
-    
-    # Create library folders manifest if it doesn't exist
-    local library_file="$steam_content_dir/libraryfolders.vdf"
-    if [[ ! -f "$library_file" ]]; then
-        cat > "$library_file" << EOF
-"libraryfolders"
-{
-	"0"
-	{
-		"path"		"$SERVER_DIR"
-		"label"		""
-		"contentid"		"0"
-		"totalsize"		"0"
-		"update_clean_bytes_tally"		"0"
-		"time_last_update_corruption"		"0"
-		"apps"
-		{
-			"$DST_APP_ID"		"0"
-		}
-	}
-}
-EOF
-    fi
-    
-    print_success "Steam Workshop directories ready"
-    
-    local mod_ids=()
-    
-    # Parse modoverrides.lua from both Master and Caves shards
     print_info "Scanning for mods in cluster configuration..."
     
+    local shard
     for shard in Master Caves; do
-        local override_file="$DEDI_SERVER_DIR/$shard/modoverrides.lua"
-        
-        if [[ -f "$override_file" ]]; then
+        if [[ -f "$DEDI_SERVER_DIR/$shard/modoverrides.lua" ]]; then
             print_info "Parsing $shard/modoverrides.lua..."
-            
-            # Extract workshop IDs using grep
-            # Pattern: workshop-[0-9]+ (e.g., workshop-1185229307)
-            # -o: only matching part
-            # -P: Perl regex
-            # \K: keep everything before this, discard in output
-            while IFS= read -r id; do
-                [[ -n "$id" ]] && mod_ids+=("$id")
-            done < <(grep -oP 'workshop-\K[0-9]+' "$override_file" 2>/dev/null || true)
         else
             print_warning "$shard/modoverrides.lua not found"
         fi
     done
     
-    # Remove duplicates by sorting and getting unique values
-    if [[ ${#mod_ids[@]} -gt 0 ]]; then
-        readarray -t mod_ids < <(printf '%s\n' "${mod_ids[@]}" | sort -u)
-    fi
+    # Unique workshop IDs from both shards
+    local mod_ids=()
+    readarray -t mod_ids < <(mod_ids_from_overrides "$DEDI_SERVER_DIR")
     
     # Check if any mods were found
     if [[ ${#mod_ids[@]} -eq 0 ]]; then
@@ -551,36 +461,20 @@ EOF
     
     print_success "Found ${#mod_ids[@]} unique mod(s)"
     
-    # Create Server Mods directory if it doesn't exist
-    if ! mkdir -p "$SERVER_MODS_DIR"; then
-        print_error "Failed to create Server Mods directory: $SERVER_MODS_DIR"
-        return 1
-    fi
-    
-    # Generate dedicated_server_mods_setup.lua
     local setup_file="$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
     
     print_info "Generating $setup_file..."
     
-    # Write the mod setup file
-    {
-        echo "-- Auto-generated by DST Server Setup Wizard"
-        echo "-- $(date)"
-        echo "-- Mods will be downloaded from Steam Workshop on server start"
-        echo ""
-        for id in "${mod_ids[@]}"; do
-            echo "ServerModSetup(\"$id\")"
-        done
-    } > "$setup_file"
-    
-    if [[ ! -f "$setup_file" ]]; then
-        print_error "Failed to create mod setup file"
+    # Keeps ServerModCollectionSetup lines and saves the old file as .bak
+    if ! write_mods_setup "${mod_ids[@]}"; then
+        print_error "Failed to create mod setup file: $setup_file"
         return 1
     fi
     
     print_success "Created $setup_file"
     echo
     print_info "Configured mods:"
+    local id
     for id in "${mod_ids[@]}"; do
         echo "  - Workshop ID: $id"
     done
