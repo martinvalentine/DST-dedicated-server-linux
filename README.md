@@ -151,6 +151,27 @@ A failed sync prints these commands with its own paths.
 
 Exit codes: 0 done, 1 error, 2 server or game running, 3 aborted, 64 usage.
 
+## Run the Setup Wizard Again
+
+Running `./dst-server-setup.sh` again is safe. When the server cluster
+already has a `cluster.ini`, step 5 asks:
+```
+1) Keep the current server cluster (default)
+2) Update settings and mods from an in-game cluster
+3) Replace the server world with an in-game world
+```
+Pressing Enter, any other answer, or running without a terminal keeps the
+cluster. Choice 2 runs `scripts/sync-cluster.sh config` and choice 3 runs
+`config` then `save` with the in-game cluster you pick, so both make a
+backup first and refuse while the server or the in-game world runs.
+
+On the first run, step 5 refuses while the in-game world runs and copies the
+cluster into place in one move. Files already in the server cluster folder
+are moved aside to `MyDediServer.leftover-YYYYMMDD-HHMMSS`, not deleted.
+
+In step 6, declining to keep the token and pressing Enter keeps the existing
+token. A new token is saved readable only by you.
+
 ## Console Commands
 
 Type in a server console (in tmux: `Ctrl+B`, then select the window):
