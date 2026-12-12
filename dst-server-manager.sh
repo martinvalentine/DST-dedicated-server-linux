@@ -102,11 +102,29 @@ _dst_sq() {
     return 0
 }
 
+# Usage: _shard_args <shard>
+# Set SHARD_ARGS to the server arguments for one shard: option names
+# alternate with their values. A KLEI_DIR other than the default is passed
+# as storage root and config directory, so the server reads the same
+# cluster as these scripts.
+_shard_args() {
+    SHARD_ARGS=(-cluster "$CLUSTER_NAME" -shard "$1")
+    if [[ "$KLEI_DIR" != "$HOME/.klei/DoNotStarveTogether" ]]; then
+        SHARD_ARGS+=(-persistent_storage_root "$(dirname "$KLEI_DIR")"
+            -conf_dir "$(basename "$KLEI_DIR")")
+    fi
+    return 0
+}
+
 # Usage: _shard_command <shard>
 # Print the shell command line that runs one shard from $SERVER_DIR/bin64.
 _shard_command() {
-    printf './%s -cluster %s -shard %s' "$SERVER_EXE_NAME" \
-        "$(_dst_sq "$CLUSTER_NAME")" "$(_dst_sq "$1")"
+    local i
+    _shard_args "$1"
+    printf './%s' "$SERVER_EXE_NAME"
+    for (( i = 0; i + 1 < ${#SHARD_ARGS[@]}; i += 2 )); do
+        printf ' %s %s' "${SHARD_ARGS[i]}" "$(_dst_sq "${SHARD_ARGS[i + 1]}")"
+    done
     return 0
 }
 
@@ -272,13 +290,14 @@ start_server_background() {
         # SIGQUIT ignored; restore them so the shard can be stopped with
         # SIGINT and saves on the way out. The subshell is not a process
         # group leader, so setsid runs the server in this same process.
+        _shard_args "$shard"
         (
             trap - INT QUIT
             cd "$SERVER_DIR/bin64" || exit 1
             if (( use_setsid )); then
-                exec setsid "./$SERVER_EXE_NAME" -cluster "$CLUSTER_NAME" -shard "$shard"
+                exec setsid "./$SERVER_EXE_NAME" "${SHARD_ARGS[@]}"
             fi
-            exec "./$SERVER_EXE_NAME" -cluster "$CLUSTER_NAME" -shard "$shard"
+            exec "./$SERVER_EXE_NAME" "${SHARD_ARGS[@]}"
         ) >/dev/null 2>&1 &
     done
 

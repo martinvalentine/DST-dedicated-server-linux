@@ -218,6 +218,52 @@ FAKE
   done
 }
 
+# Usage: argv_exe  - a fake shard that writes its argv to $TEST_DIR/argv.<shard>
+argv_exe() {
+  cat > "$SERVER_DIR/bin64/$SERVER_EXE_NAME" <<'FAKE'
+#!/bin/bash
+printf '%s\n' "$@" > "$TEST_DIR/argv.$4"
+trap 'exit 0' INT TERM; while :; do sleep 0.1; done
+FAKE
+}
+
+@test "start-bg passes no storage flags for the default KLEI_DIR" {
+  argv_exe
+  [ "$KLEI_DIR" = "$HOME/.klei/DoNotStarveTogether" ]
+  start_server_background > "$TEST_DIR/out" 2>&1 3>&-
+  wait_for_pids 2
+  for shard in Master Caves; do
+    [ "$(cat "$TEST_DIR/argv.$shard")" = "$(printf '%s\n' -cluster "$CLUSTER_NAME" -shard "$shard")" ]
+  done
+}
+
+@test "start-bg passes a custom KLEI_DIR to the server" {
+  argv_exe
+  KLEI_DIR="$TEST_DIR/my klei/Store"
+  start_server_background > "$TEST_DIR/out" 2>&1 3>&-
+  wait_for_pids 2
+  for shard in Master Caves; do
+    [ "$(cat "$TEST_DIR/argv.$shard")" = "$(printf '%s\n' -cluster "$CLUSTER_NAME" -shard "$shard" \
+      -persistent_storage_root "$TEST_DIR/my klei" -conf_dir Store)" ]
+  done
+}
+
+@test "start-tmux passes a custom KLEI_DIR only when set" {
+  stub_cmd tmux '[ "$1" = has-session ] && exit 1; echo "${!#}" >> "$TEST_DIR/tmux.cmds"; exit 0'
+  run start_server_tmux
+  [ "$status" -eq 0 ]
+  [ "$(grep -c -- '-shard' "$TEST_DIR/tmux.cmds")" -eq 2 ]
+  run grep -E -- '-persistent_storage_root|-conf_dir' "$TEST_DIR/tmux.cmds"
+  [ "$status" -eq 1 ]
+  rm "$TEST_DIR/tmux.cmds"
+  KLEI_DIR="$TEST_DIR/my klei/Store"
+  run start_server_tmux
+  [ "$status" -eq 0 ]
+  for shard in Master Caves; do
+    grep -q -F -x "./$SERVER_EXE_NAME -cluster '$CLUSTER_NAME' -shard '$shard' -persistent_storage_root '$TEST_DIR/my klei' -conf_dir 'Store'" "$TEST_DIR/tmux.cmds"
+  done
+}
+
 @test "start-bg refuses when the server is already running" {
   start_fake_server Caves
   run start_server_background

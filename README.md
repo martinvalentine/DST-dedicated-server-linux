@@ -154,7 +154,7 @@ Type in a server console (in tmux: `Ctrl+B`, then select the window):
 | Variable | Default |
 |---|---|
 | `SERVER_DIR` | `~/steamapps/DST` |
-| `KLEI_DIR` | `~/.klei/DoNotStarveTogether` |
+| `KLEI_DIR` | `~/.klei/DoNotStarveTogether` (another path is passed to the server as `-persistent_storage_root` and `-conf_dir`) |
 | `CLUSTER_NAME` | `MyDediServer` |
 | `STEAMCMD_DIR` | none (searched: `~/.steam/steamcmd`, `~/Steam/steamcmd`, `~/steamcmd`, system dir) |
 | `DST_SYSTEM_STEAMCMD_DIR` | `/usr/lib/steamcmd` |
