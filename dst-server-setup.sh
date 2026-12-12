@@ -498,7 +498,8 @@ MIGRATE_TMP=""
 # First run: copy the selected in-game cluster to $DEDI_SERVER_DIR.
 # The copy goes to a temp dir next to it and is moved into place only when
 # complete. Leftovers in $DEDI_SERVER_DIR (no cluster.ini) are renamed
-# aside, never deleted; a failure puts them back.
+# aside, never deleted; a failure puts them back. When $DEDI_SERVER_DIR is
+# a symlink, its target is used, so the link stays in place.
 _migrate_first_cluster() {
     if ! _select_game_cluster; then
         return 1
@@ -517,6 +518,13 @@ _migrate_first_cluster() {
     fi
 
     dest="$DEDI_SERVER_DIR"
+    if [[ -L "$dest" ]]; then
+        dest="$(readlink -f -- "$dest")" || dest=""
+        if [[ -z "$dest" ]]; then
+            print_error "Cannot resolve the symlink: $DEDI_SERVER_DIR"
+            return 1
+        fi
+    fi
 
     tmp="$(dirname -- "$dest")/.$(basename -- "$dest").migrate-tmp.$$"
     if ! mkdir -- "$tmp"; then

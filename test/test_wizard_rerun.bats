@@ -351,6 +351,22 @@ set_caves_id() {
     [ ! -f "$DEDI_SERVER_DIR/cluster.ini" ]
 }
 
+@test "first migration writes through a symlinked server cluster folder" {
+    make_game_cluster "$GAME"
+    mkdir -p "$TEST_DIR/disk2/MyDedi"
+    echo "stray" > "$TEST_DIR/disk2/MyDedi/stray.txt"
+    rmdir "$DEDI_SERVER_DIR" 2>/dev/null || true
+    ln -s "$TEST_DIR/disk2/MyDedi" "$DEDI_SERVER_DIR"
+    step5 ""
+    [ "$status" -eq 0 ]
+    [ -L "$DEDI_SERVER_DIR" ]
+    [ "$(readlink "$DEDI_SERVER_DIR")" = "$TEST_DIR/disk2/MyDedi" ]
+    [ -f "$TEST_DIR/disk2/MyDedi/cluster.ini" ]
+    leftover="$(compgen -G "$TEST_DIR/disk2/MyDedi.leftover-*")"
+    [ "$(cat "$leftover/stray.txt")" = "stray" ]
+    [ -z "$(compgen -G "$TEST_DIR/disk2/.MyDedi.migrate-tmp.*" || true)" ]
+}
+
 @test "a successful first migration leaves nothing for the exit cleanup" {
     make_game_cluster "$GAME"
     run bash -c 'source "$1"; trap cleanup EXIT; step_migrate_cluster' _ "$WIZARD" < /dev/null
