@@ -114,11 +114,11 @@ Running `./dst-server-setup.sh` again is safe. When the server cluster already e
 2) Update settings and mods from an in-game cluster
 3) Replace the server world with an in-game world
 ```
-Pressing Enter, any other answer, or running without a terminal keeps the cluster. Choice 2 runs `sync-cluster.sh config` and choice 3 runs `config` then `save` (see Sync From an In-Game Cluster).
+Pressing Enter, any other answer, or no input at all keeps the cluster. Choice 2 runs `sync-cluster.sh config` and choice 3 runs `config` then `save` (see Sync From an In-Game Cluster). Choice 3 refuses before changing anything when the Caves shard ids differ.
 
-On the first run, the wizard refuses while the in-game world runs. Files already in the server cluster folder are moved aside to `MyDediServer.leftover-YYYYMMDD-HHMMSS`, not deleted.
+On the first run, the wizard refuses while the in-game world runs. Files already in the server cluster folder are moved aside to `MyDediServer.leftover-YYYYMMDD-HHMMSS`, not deleted; a `cluster_token.txt` among them stays in use. A symlinked server cluster folder stays a symlink.
 
-The existing cluster token is kept unless you enter a new one. A new token is saved readable only by you.
+The existing cluster token is kept unless you enter a new one. The token is saved readable only by you.
 
 ## Console Commands
 
