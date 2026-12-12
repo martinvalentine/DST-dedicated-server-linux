@@ -8,59 +8,22 @@ set -e
 # Configuration Variables
 # ============================================================================
 
-readonly DST_APP_ID="343050"
 readonly STEAMCMD_AUR="https://aur.archlinux.org/steamcmd.git"
 readonly KLEI_TOKEN_URL="https://accounts.klei.com/account/game/servers?game=DontStarveTogether"
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Paths (using $HOME for portability)
-readonly SERVER_DIR="$HOME/steamapps/DST"
-readonly KLEI_DIR="$HOME/.klei/DoNotStarveTogether"
-readonly DEDI_SERVER_DIR="$KLEI_DIR/MyDediServer"
-readonly SERVER_MODS_DIR="$SERVER_DIR/mods"
+# Shared paths (SERVER_DIR, KLEI_DIR, DEDI_SERVER_DIR, SERVER_MODS_DIR,
+# DST_APP_ID), colors, print_* helpers, mod and cluster helpers
+source "$SCRIPT_DIR/lib/common.sh"
+source "$SCRIPT_DIR/lib/mods.sh"
+source "$SCRIPT_DIR/lib/clusters.sh"
 
 # Total number of steps in the wizard
 readonly TOTAL_STEPS=8
 
 # ============================================================================
-# ANSI Color Codes
+# Output Functions
 # ============================================================================
-
-readonly RED='\033[0;31m'
-readonly GREEN='\033[0;32m'
-readonly YELLOW='\033[1;33m'
-readonly BLUE='\033[0;34m'
-readonly CYAN='\033[0;36m'
-readonly NC='\033[0m' # No Color
-readonly BOLD='\033[1m'
-
-# ============================================================================
-# Color Output Functions
-# ============================================================================
-
-# Print success message with green checkmark
-# Usage: print_success "message"
-print_success() {
-    echo -e "${GREEN}✓${NC} $1"
-}
-
-# Print error message with red X
-# Usage: print_error "message"
-print_error() {
-    echo -e "${RED}✗${NC} $1"
-}
-
-# Print warning message with yellow exclamation
-# Usage: print_warning "message"
-print_warning() {
-    echo -e "${YELLOW}!${NC} $1"
-}
-
-# Print info message with blue arrow
-# Usage: print_info "message"
-print_info() {
-    echo -e "${BLUE}→${NC} $1"
-}
 
 # Print step header with step number and total (e.g., "[1/8] Step Title")
 # Usage: print_step <step_number> "Step Title"
@@ -342,36 +305,15 @@ step_migrate_cluster() {
     
     local clusters=()
     local cluster_paths=()
-    
-    # Find Steam User ID directories (numeric directories only)
-    # These are created by the game client when you create worlds
-    for user_dir in "$KLEI_DIR"/[0-9]*; do
-        # Skip if not a directory
-        [[ -d "$user_dir" ]] || continue
-        
-        # Find Cluster_N directories within each user directory
-        # Pattern: Cluster_[0-9]+ (e.g., Cluster_1, Cluster_2, etc.)
-        for cluster_dir in "$user_dir"/Cluster_[0-9]*; do
-            # Skip if not a directory
-            [[ -d "$cluster_dir" ]] || continue
-            
-            # Validate cluster structure - must contain:
-            # - cluster.ini (main configuration)
-            # - Master/ (overworld shard)
-            # - Caves/ (underground shard)
-            if [[ -f "$cluster_dir/cluster.ini" ]] && \
-               [[ -d "$cluster_dir/Master" ]] && \
-               [[ -d "$cluster_dir/Caves" ]]; then
-                # Extract cluster name and user ID for display
-                local cluster_name=$(basename "$cluster_dir")
-                local user_id=$(basename "$user_dir")
-                
-                # Add to selection list
-                clusters+=("$cluster_name (User: $user_id)")
-                cluster_paths+=("$cluster_dir")
-            fi
-        done
-    done
+    local cluster_dir
+
+    # In-game clusters: $KLEI_DIR/<Steam user ID>/Cluster_N with cluster.ini,
+    # Master/ and Caves/ (created by the game client when you create worlds)
+    while IFS= read -r cluster_dir; do
+        [[ -n "$cluster_dir" ]] || continue
+        cluster_paths+=("$cluster_dir")
+        clusters+=("$(basename "$cluster_dir") (User: $(basename "$(dirname "$cluster_dir")"))")
+    done < <(find_game_clusters)
     
     # Check if any valid clusters were found
     if [[ ${#clusters[@]} -eq 0 ]]; then
