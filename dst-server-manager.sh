@@ -67,9 +67,6 @@ check_mods() {
             fi
         done
     done
-    if (( ${#ids[@]} == 0 )); then
-        print_info "No active ServerModSetup lines in $setup"
-    fi
 
     for shard in "${SHARDS[@]}"; do
         log="$DEDI_SERVER_DIR/$shard/server_log.txt"
@@ -86,11 +83,15 @@ check_mods() {
         done < <(sed -nE 's/.*OnDownloadPublishedFile \[([0-9]+)\] ([0-9]+).*/\1 \2/p' "$log")
     done
     if (( repair )); then
-        print_info "Run Repair Workshop (menu 9) and restart"
+        print_info "Run Repair Workshop (menu 9 or dst-server-manager.sh repair-workshop) and restart"
     fi
 
     if (( failed )); then
         return 1
+    fi
+    if (( ${#ids[@]} == 0 )); then
+        print_info "No mods configured (no active ServerModSetup lines in $setup)"
+        return 0
     fi
     print_success "All configured mods are installed"
     return 0
@@ -505,7 +506,7 @@ fix_workshop() {
         print_error "Workshop repair failed"
         return 1
     fi
-    print_info "Restart both shards for the changes to take effect."
+    # The repair script itself asks for the restart.
     return 0
 }
 

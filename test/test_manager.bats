@@ -107,7 +107,7 @@ LOG
   [ "$status" -eq 1 ]
   [[ "$output" == *"347079953 failed with result 16"* ]]
   [[ "$output" == *"1595631294 failed with result 16"* ]]
-  [[ "$output" == *"Repair Workshop"* ]]
+  [[ "$output" == *"Repair Workshop (menu 9 or dst-server-manager.sh repair-workshop)"* ]]
   [[ "$output" != *"999 failed"* ]]
   [ "$(grep -c '347079953 failed with result 16' <<< "$output")" -eq 1 ]
 }
@@ -129,6 +129,21 @@ LOG
   run bash ./dst-server-manager.sh check-mods < /dev/null
   [ "$status" -eq 0 ]
   [[ "$output" != *"350811795"* ]]
+}
+
+@test "check-mods with no configured mods says so" {
+  cm_setup '--ServerModSetup("350811795")'
+  run bash ./dst-server-manager.sh check-mods < /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"No mods configured"* ]]
+  [[ "$output" != *"All configured mods are installed"* ]]
+}
+
+@test "repair-workshop asks for a restart once" {
+  mkdir -p "$SERVER_DIR"
+  run bash ./dst-server-manager.sh repair-workshop < /dev/null
+  [ "$status" -eq 0 ]
+  [ "$(grep -c -i restart <<< "$output")" -eq 1 ]
 }
 
 @test "check-mods without a setup file fails with a message" {
