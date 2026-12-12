@@ -152,30 +152,25 @@ preflight_start() {
 # path in the bash -c string is single-quoted.
 launch_in_terminal() {
     local term="$1" title="$2" shard="$3" cmd
+    local -a argv
     cmd="cd $(_dst_sq "$SERVER_DIR/bin64") && $(_shard_command "$shard"); exec bash"
 
     case "$term" in
-        kitty)
-            kitty --title "$title" bash -c "$cmd" &
-            ;;
-        gnome-terminal)
-            gnome-terminal --title="$title" -- bash -c "$cmd" &
-            ;;
-        konsole)
-            konsole --title "$title" -e bash -c "$cmd" &
-            ;;
-        xfce4-terminal)
-            # -e takes one command line that xfce4-terminal splits itself.
-            xfce4-terminal --title="$title" -e "bash -c $(_dst_sq "$cmd")" &
-            ;;
-        xterm)
-            xterm -title "$title" -e bash -c "$cmd" &
-            ;;
+        kitty) argv=(kitty --title "$title" bash -c "$cmd") ;;
+        gnome-terminal) argv=(gnome-terminal --title="$title" -- bash -c "$cmd") ;;
+        konsole) argv=(konsole --title "$title" -e bash -c "$cmd") ;;
+        # -e takes one command line that xfce4-terminal splits itself.
+        xfce4-terminal) argv=(xfce4-terminal --title="$title" -e "bash -c $(_dst_sq "$cmd")") ;;
+        xterm) argv=(xterm -title "$title" -e bash -c "$cmd") ;;
         *)
             print_error "Unsupported terminal emulator: $term"
             return 1
             ;;
     esac
+    # Background jobs of a non-interactive shell start with SIGINT and
+    # SIGQUIT ignored, and the shard would inherit that; restore them so
+    # Ctrl+C in the window stops the shard.
+    ( trap - INT QUIT; exec "${argv[@]}" ) &
     return 0
 }
 

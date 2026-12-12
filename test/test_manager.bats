@@ -296,7 +296,9 @@ FAKE
   # emulator of the host is found before the xfce4-terminal stub.
   mkdir -p "$TEST_DIR/sysbin"
   for tool in pgrep id sleep; do ln -s "$(type -P "$tool")" "$TEST_DIR/sysbin/$tool"; done
-  stub_cmd xfce4-terminal 'printf "%s\n" "$@" > "$TEST_DIR/term.$$.log"'
+  # The stub records its argv and the signals it inherited as ignored.
+  stub_cmd xfce4-terminal 'while read -r key value; do [ "$key" = SigIgn: ] && echo "$value" > "$TEST_DIR/sigign.term.$$"; done < /proc/$$/status
+printf "%s\n" "$@" > "$TEST_DIR/term.$$.log"'
   PATH="$TEST_DIR/bin:$TEST_DIR/sysbin" start_server_terminals > "$TEST_DIR/out" 2>&1
   for i in {1..30}; do
     [ "$(cat "$TEST_DIR"/term.*.log 2>/dev/null | grep -c '^-e$')" -eq 2 ] && break; sleep 0.1
@@ -313,6 +315,11 @@ FAKE
     echo "$shard" >> "$TEST_DIR/shards"
   done
   [ "$(sort "$TEST_DIR/shards" | tr '\n' ' ')" = "Caves Master " ]
+  # Both terminals start with the default SIGINT disposition.
+  [ "$(ls "$TEST_DIR"/sigign.term.* | wc -l)" -eq 2 ]
+  for file in "$TEST_DIR"/sigign.term.*; do
+    mask="$(cat "$file")"; (( (16#$mask & 2) == 0 ))
+  done
 }
 
 @test "start-tmux refreshes steamclient and opens both windows" {
