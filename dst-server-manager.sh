@@ -176,9 +176,21 @@ start_server_tmux() {
 
 # Start both shards as background processes of this script.
 start_server_background() {
-    local shard
+    local shard use_setsid=0 restore_job_control=0
 
     preflight_start || return 1
+
+    # The shards get their own session (setsid) or at least their own
+    # process group (job control), so a Ctrl+C in the terminal that runs
+    # this manager, for example to leave a log view, does not reach them,
+    # and closing that terminal does not hang them up.
+    if command -v setsid >/dev/null 2>&1; then
+        use_setsid=1
+    elif [[ "$-" != *m* ]]; then
+        set -m
+        restore_job_control=1
+    fi
+
     for shard in "${SHARDS[@]}"; do
         if [[ "$shard" != "${SHARDS[0]}" ]]; then
             sleep "$SHARD_START_DELAY"
@@ -186,11 +198,21 @@ start_server_background() {
         print_info "Starting the $shard shard in the background..."
         # Background jobs of a non-interactive shell start with SIGINT and
         # SIGQUIT ignored; restore them so the shard can be stopped with
-        # SIGINT and saves on the way out.
-        ( trap - INT QUIT; cd "$SERVER_DIR/bin64" \
-            && exec "./$SERVER_EXE_NAME" -cluster "$CLUSTER_NAME" -shard "$shard" ) \
-            >/dev/null 2>&1 &
+        # SIGINT and saves on the way out. The subshell is not a process
+        # group leader, so setsid runs the server in this same process.
+        (
+            trap - INT QUIT
+            cd "$SERVER_DIR/bin64" || exit 1
+            if (( use_setsid )); then
+                exec setsid "./$SERVER_EXE_NAME" -cluster "$CLUSTER_NAME" -shard "$shard"
+            fi
+            exec "./$SERVER_EXE_NAME" -cluster "$CLUSTER_NAME" -shard "$shard"
+        ) >/dev/null 2>&1 &
     done
+
+    if (( restore_job_control )); then
+        set +m
+    fi
 
     echo
     print_success "Server started in the background"

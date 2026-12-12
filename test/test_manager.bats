@@ -83,6 +83,55 @@ FAKE
   [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = new64 ]
 }
 
+# Usage: stat_field <pid> <n>  - print field <n> of /proc/<pid>/stat
+stat_field() {
+  local stat
+  local -a fields
+  read -r stat < "/proc/$1/stat"
+  # Fields after the comm field start at 3: state, ppid, pgrp, session...
+  read -r -a fields <<< "${stat##*) }"
+  echo "${fields[$2 - 3]}"
+}
+
+@test "start-bg puts shards in their own session" {
+  cat > "$SERVER_DIR/bin64/$SERVER_EXE_NAME" <<'FAKE'
+#!/bin/bash
+awk '/^SigIgn:/ { print $2 }' "/proc/$$/status" > "$TEST_DIR/sigign.$4"
+trap 'exit 0' INT TERM; while :; do sleep 0.1; done
+FAKE
+  start_server_background > "$TEST_DIR/out" 2>&1 3>&-
+  wait_for_pids 2
+  [ "$(server_pids Master | wc -l)" -eq 1 ]; [ "$(server_pids Caves | wc -l)" -eq 1 ]
+  my_pgid="$(stat_field $$ 5)"; my_sid="$(stat_field $$ 6)"
+  for pid in $(server_pids); do
+    [ "$(cat "/proc/$pid/comm")" = "${SERVER_EXE_NAME:0:15}" ]
+    [ "$(stat_field "$pid" 5)" != "$my_pgid" ]
+    [ "$(stat_field "$pid" 6)" != "$my_sid" ]
+  done
+  for shard in Master Caves; do
+    mask="$(cat "$TEST_DIR/sigign.$shard")"; (( (16#$mask & 2) == 0 ))
+  done
+}
+
+@test "start-bg uses its own process group when setsid is missing" {
+  cat > "$SERVER_DIR/bin64/$SERVER_EXE_NAME" <<'FAKE'
+#!/bin/bash
+awk '/^SigIgn:/ { print $2 }' "/proc/$$/status" > "$TEST_DIR/sigign.$4"
+trap 'exit 0' INT TERM; while :; do sleep 0.1; done
+FAKE
+  # A PATH without setsid; the fake shard needs awk and sleep.
+  mkdir -p "$TEST_DIR/sysbin"
+  for tool in pgrep id sleep awk; do ln -s "$(type -P "$tool")" "$TEST_DIR/sysbin/$tool"; done
+  PATH="$TEST_DIR/bin:$TEST_DIR/sysbin" start_server_background > "$TEST_DIR/out" 2>&1 3>&-
+  [[ "$-" != *m* ]]
+  wait_for_pids 2
+  my_pgid="$(stat_field $$ 5)"
+  for pid in $(server_pids); do [ "$(stat_field "$pid" 5)" != "$my_pgid" ]; done
+  for shard in Master Caves; do
+    mask="$(cat "$TEST_DIR/sigign.$shard")"; (( (16#$mask & 2) == 0 ))
+  done
+}
+
 @test "start-bg refuses when the server is already running" {
   start_fake_server Caves
   run start_server_background
