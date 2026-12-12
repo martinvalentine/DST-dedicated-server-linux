@@ -331,6 +331,16 @@ remove_tmp_copies() {
     return "$rc"
 }
 
+# Trap handler for a signal during the save copy: only the copies next to
+# the saves in use exist yet, so remove them and stop.
+on_copy_interrupt() {
+    trap '' INT TERM HUP
+    echo
+    print_warning "Interrupted while copying the saves"
+    remove_tmp_copies || true
+    fail "Save sync interrupted; the server saves were not changed"
+}
+
 # Usage: rollback_swaps
 # Undo the save swaps recorded in NEW_IN and OLD_MOVED. Returns 1 if a
 # rename fails.
@@ -352,7 +362,7 @@ rollback_swaps() {
 }
 
 sync_save() {
-    local src_id dst_id shard dir suffix
+    local src_id dst_id shard dir suffix prev_traps
     local -a src_mods=() dst_mods=() only_src=() only_dst=()
     declare -gA NEW_IN=() OLD_MOVED=()
 
@@ -402,8 +412,11 @@ sync_save() {
         done
     done
 
+    prev_traps="$(trap -p INT TERM HUP)"
+
     # Copy both saves next to the server's first, so a failed copy changes
     # nothing in use.
+    trap on_copy_interrupt INT TERM HUP
     for shard in "${SHARDS[@]}"; do
         dir="$DEDI_SERVER_DIR/$shard"
         if ! cp -a -- "$SRC_DIR/$shard/save" "$dir/save.sync-tmp"; then
@@ -416,6 +429,9 @@ sync_save() {
         fi
     done
 
+    # A signal between the renames would leave one shard synced and the
+    # other not; ignore signals until both swaps (or their rollback) are done.
+    trap '' INT TERM HUP
     for shard in "${SHARDS[@]}"; do
         dir="$DEDI_SERVER_DIR/$shard"
         if [[ -e "$dir/save" || -L "$dir/save" ]]; then
@@ -438,6 +454,8 @@ sync_save() {
         fi
         fail "Save sync failed and could not be undone; check save, save.sync-old and save.sync-tmp in Master and Caves"
     fi
+    trap - INT TERM HUP
+    eval "$prev_traps"
 
     for shard in "${!OLD_MOVED[@]}"; do
         dir="$DEDI_SERVER_DIR/$shard/save.sync-old"

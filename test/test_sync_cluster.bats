@@ -501,3 +501,59 @@ answer_after() {
   [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
   [ -z "$(backups)" ]
 }
+
+# Usage: start_sync_in_own_session <args...>
+# Run the sync script with "yes" on stdin as the leader of a new session,
+# so a test can signal its whole process group (like Ctrl+C would) without
+# reaching bats. SIGINT is restored, as for a foreground run. Sets SYNC_PID.
+start_sync_in_own_session() {
+    echo yes > "$TEST_DIR/yes"
+    ( trap - INT QUIT; exec setsid bash -c 'exec bash "$2" "${@:3}"' _ "$TEST_DIR" "$SYNC" "$@" ) \
+        < "$TEST_DIR/yes" > "$TEST_DIR/out" 2>&1 3>&- &
+    SYNC_PID=$!
+    echo "$SYNC_PID" >> "$TEST_DIR/pids"
+}
+
+# Usage: wait_for_file <path>
+wait_for_file() {
+    local i
+    for i in {1..100}; do
+        if [[ -e "$1" ]]; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+
+@test "save removes its copies when interrupted during the copy" {
+  # The save copy finishes, then hangs until the test sends SIGINT.
+  stub_cmd cp '/usr/bin/cp "$@" || exit
+if [[ "${!#}" == */save.sync-tmp ]]; then touch "$TEST_DIR/cp.done"; sleep 30; fi'
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  start_sync_in_own_session save --source "$SRC"
+  wait_for_file "$TEST_DIR/cp.done"
+  [ -d "$DEDI_SERVER_DIR/Master/save.sync-tmp" ]
+  kill -INT -- "-$SYNC_PID"
+  rc=0; wait "$SYNC_PID" || rc=$?
+  [ "$rc" -eq 1 ]
+  [ -z "$(compgen -G "$DEDI_SERVER_DIR/*/save.sync-*" || true)" ]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  backup="$(backups)"
+  [ -n "$backup" ]
+  grep -q -F "$backup" "$TEST_DIR/out"
+}
+
+@test "save finishes both swaps when interrupted during the swap" {
+  # Moving the new Master save into place sends SIGINT to the whole
+  # process group of the sync script once the move is done.
+  stub_cmd mv '/usr/bin/mv "$@" || exit
+if [[ "${!#}" == */Master/save && "${@: -2:1}" == */save.sync-tmp ]]; then kill -INT 0; fi; exit 0'
+  start_sync_in_own_session save --source "$SRC"
+  rc=0; wait "$SYNC_PID" || rc=$?
+  [ "$rc" -eq 0 ]
+  for shard in Master Caves; do
+    [ "$(cat "$DEDI_SERVER_DIR/$shard/save/session/ABCDEF/0000000005")" = "src snapshot $shard" ]
+    [ -z "$(compgen -G "$DEDI_SERVER_DIR/$shard/save.sync-*" || true)" ]
+  done
+}
