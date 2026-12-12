@@ -337,12 +337,28 @@ _is_descendant() {
     return 1
 }
 
+# Usage: _pane_of <pid> <pane list>
+# Print the id (like %3) of the pane in <pane list> ("<pane pid> <pane id>"
+# lines) whose process is <pid> or an ancestor of it.
+_pane_of() {
+    local pid="$1" pane_pid pane_id
+    while read -r pane_pid pane_id; do
+        if [[ "$pane_pid" =~ ^[0-9]+$ && "$pane_id" =~ ^%[0-9]+$ ]] \
+            && _is_descendant "$pid" "$pane_pid"; then
+            printf '%s\n' "$pane_id"
+            return 0
+        fi
+    done <<< "$2"
+    return 1
+}
+
 # Stop the shards of $CLUSTER_NAME and wait for them to save and exit.
-# Shards running in the tmux session get c_shutdown(true) typed into their
-# console; others get SIGINT. Shards still running after $STOP_TIMEOUT
-# seconds get SIGTERM. Only PIDs from server_pids are ever signalled.
+# Shards running in the tmux session get c_shutdown(true) typed into the
+# pane that runs them; others get SIGINT. Shards still running after
+# $STOP_TIMEOUT seconds get SIGTERM. Only PIDs from server_pids are ever
+# signalled.
 stop_server() {
-    local pids pid shard pane_pids="" waited=0 sent
+    local pids pid shard panes="" pane waited=0 sent
 
     pids="$(server_pids)"
     if [[ -z "$pids" ]]; then
@@ -352,19 +368,19 @@ stop_server() {
 
     if command -v "$TMUX_BIN" >/dev/null 2>&1 \
         && "$TMUX_BIN" has-session -t "=$TMUX_SESSION" 2>/dev/null; then
-        pane_pids="$("$TMUX_BIN" list-panes -s -t "=$TMUX_SESSION" \
-            -F '#{pane_pid}' 2>/dev/null || true)"
+        panes="$("$TMUX_BIN" list-panes -s -t "=$TMUX_SESSION" \
+            -F '#{pane_pid} #{pane_id}' 2>/dev/null || true)"
     fi
 
     print_info "Stopping the DST server (cluster $CLUSTER_NAME)..."
     for pid in $pids; do
         shard="$(_pid_shard "$pid" || true)"
         sent=0
-        # shellcheck disable=SC2086  # pane_pids is a list of numbers
-        if [[ -n "$pane_pids" && -n "$shard" ]] && _is_descendant "$pid" $pane_pids; then
-            "$TMUX_BIN" copy-mode -q -t "=$TMUX_SESSION:$shard" >/dev/null 2>&1 || true
-            if "$TMUX_BIN" send-keys -t "=$TMUX_SESSION:$shard" C-u 'c_shutdown(true)' Enter; then
-                print_info "Sent c_shutdown(true) to the ${shard:-?} shard in tmux"
+        # Pane ids are unique on the tmux server, unlike window names.
+        if [[ -n "$panes" ]] && pane="$(_pane_of "$pid" "$panes")"; then
+            "$TMUX_BIN" copy-mode -q -t "$pane" >/dev/null 2>&1 || true
+            if "$TMUX_BIN" send-keys -t "$pane" C-u 'c_shutdown(true)' Enter; then
+                print_info "Sent c_shutdown(true) to the ${shard:-?} shard in tmux pane $pane"
                 sent=1
             fi
         fi

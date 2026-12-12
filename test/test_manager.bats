@@ -338,33 +338,38 @@ FAKE
   [ "$(grep -c -x -F "$SERVER_DIR/bin64" "$TEST_DIR/tmux.args")" -eq 2 ]
 }
 
-# Usage: start_pane_with_shards
-# Start a stand-in for a tmux pane process whose children are fake Master
-# and Caves shards. Writes the pane PID to $TEST_DIR/pane.pid and each
-# shard PID to $TEST_DIR/pid.<shard>.
-start_pane_with_shards() {
-  local exe="$TEST_DIR/fakebin/$SERVER_EXE_NAME" shard
+# Usage: start_shard_panes
+# Start two stand-ins for tmux pane processes, each the parent of one fake
+# shard: Master in pane %1, Caves in pane %2. Writes "<pane pid> <pane id>"
+# lines to $TEST_DIR/panes and each shard PID to $TEST_DIR/pid.<pane id>.
+start_shard_panes() {
+  local exe="$TEST_DIR/fakebin/$SERVER_EXE_NAME" shard id
   install_fake_exe "$exe"
-  bash -c '"$1" -cluster "$2" -shard Master & "$1" -cluster "$2" -shard Caves & wait' \
-    pane "$exe" "$CLUSTER_NAME" "$TEST_DIR" >/dev/null 2>&1 3>&- &
-  echo "$!" > "$TEST_DIR/pane.pid"; echo "$!" >> "$TEST_DIR/pids"
-  wait_for_pids 2
-  for shard in Master Caves; do server_pids "$shard" > "$TEST_DIR/pid.$shard"; done
+  for shard in Master Caves; do
+    id="%1"; [ "$shard" = Caves ] && id="%2"
+    bash -c '"$1" -cluster "$2" -shard "$3" & wait' \
+      pane "$exe" "$CLUSTER_NAME" "$shard" "$TEST_DIR" >/dev/null 2>&1 3>&- &
+    echo "$! $id" >> "$TEST_DIR/panes"; echo "$!" >> "$TEST_DIR/pids"
+    wait_for_pids 1 "$shard"
+    server_pids "$shard" > "$TEST_DIR/pid.$id"
+  done
 }
 
-@test "stop sends c_shutdown(true) to tmux windows of tmux-run shards" {
-  start_pane_with_shards
+@test "stop sends c_shutdown(true) to the tmux pane of each shard" {
+  start_shard_panes
   stub_cmd tmux 'case "$1" in
   has-session) exit 0 ;;
-  list-panes) cat "$TEST_DIR/pane.pid" ;;
+  list-panes) echo "$*" >> "$TEST_DIR/tmux.log"; cat "$TEST_DIR/panes" ;;
   copy-mode) exit 1 ;;
-  send-keys) echo "$*" >> "$TEST_DIR/tmux.log"; kill -TERM "$(cat "$TEST_DIR/pid.${3##*:}")" ;;
+  send-keys) echo "$*" >> "$TEST_DIR/tmux.log"; kill -TERM "$(cat "$TEST_DIR/pid.$3")" ;;
   *) echo "$*" >> "$TEST_DIR/tmux.log" ;;
 esac'
   run stop_server
   [ "$status" -eq 0 ]
-  grep -q -F "=$TMUX_SESSION:Master C-u c_shutdown(true) Enter" "$TEST_DIR/tmux.log"
-  grep -q -F "=$TMUX_SESSION:Caves C-u c_shutdown(true) Enter" "$TEST_DIR/tmux.log"
+  grep -q -F -x "list-panes -s -t =$TMUX_SESSION -F #{pane_pid} #{pane_id}" "$TEST_DIR/tmux.log"
+  grep -q -F -x "send-keys -t %1 C-u c_shutdown(true) Enter" "$TEST_DIR/tmux.log"
+  grep -q -F -x "send-keys -t %2 C-u c_shutdown(true) Enter" "$TEST_DIR/tmux.log"
+  [ "$(grep -c send-keys "$TEST_DIR/tmux.log")" -eq 2 ]
   [[ "$output" != *"SIGTERM"* && "$output" != *"SIGINT"* ]]
   [ -z "$(server_pids)" ]
 }
@@ -374,7 +379,7 @@ esac'
   start_decoy "unrelated pane"; unrelated="$(tail -n 1 "$TEST_DIR/pids")"
   stub_cmd tmux "case \"\$1\" in
   has-session) exit 0 ;;
-  list-panes) echo $unrelated ;;
+  list-panes) echo \"$unrelated %9\" ;;
   *) echo \"\$*\" >> \"\$TEST_DIR/tmux.log\" ;;
 esac"
   run stop_server
