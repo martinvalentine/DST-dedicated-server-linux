@@ -1,11 +1,13 @@
 #!/bin/bash
 # sync-cluster.sh - Sync an in-game cluster into the dedicated server cluster.
 #
-# Usage: sync-cluster.sh config [--source <cluster_dir>]
+# Usage: sync-cluster.sh config|save [--source <cluster_dir>]
 #
 #   config  Copy the game settings (cluster.ini GAMEPLAY, NETWORK and MISC,
 #           modoverrides.lua, leveldataoverride.lua) and regenerate the
 #           mods setup. server.ini files and cluster_token.txt are kept.
+#   save    Replace the Master and Caves saves of the server with the
+#           in-game ones, after typing "yes". Both shards or neither.
 #
 # Without --source the in-game clusters under $KLEI_DIR are listed and one
 # is chosen on stdin. The in-game cluster is only read, never changed. The
@@ -29,10 +31,11 @@ BACKUP_DIR=""
 
 usage() {
     cat <<'USAGE'
-Usage: sync-cluster.sh config [--source <cluster_dir>]
+Usage: sync-cluster.sh config|save [--source <cluster_dir>]
 
   config  Copy the settings and mods of an in-game cluster to the server
           cluster (server.ini files and cluster_token.txt are kept)
+  save    Replace the server's Master and Caves saves with the in-game ones
 
 Without --source the in-game clusters are listed and one is chosen.
 USAGE
@@ -282,11 +285,159 @@ sync_config() {
     return 0
 }
 
+# Usage: format_time <epoch seconds>
+format_time() {
+    if [[ -z "$1" || "$1" == "0" ]]; then
+        echo "no snapshot"
+    else
+        date -d "@$1" '+%Y-%m-%d %H:%M:%S'
+    fi
+    return 0
+}
+
+# Remove the save.sync-tmp copies this run made. They are copies of the
+# in-game saves, which stay untouched. Returns 1 if one cannot be removed.
+remove_tmp_copies() {
+    local shard tmp rc=0
+    for shard in "${SHARDS[@]}"; do
+        tmp="$DEDI_SERVER_DIR/$shard/save.sync-tmp"
+        if [[ -z "$DEDI_SERVER_DIR" || ! -e "$tmp" ]]; then
+            continue
+        fi
+        chmod -R u+rwX -- "$tmp" 2>/dev/null || true
+        if ! rm -rf -- "$tmp"; then
+            print_warning "Could not remove $tmp; remove it before the next save sync"
+            rc=1
+        fi
+    done
+    return "$rc"
+}
+
+# Usage: rollback_swaps
+# Undo the save swaps recorded in NEW_IN and OLD_MOVED. Returns 1 if a
+# rename fails.
+rollback_swaps() {
+    local shard dir rc=0
+    for shard in "${SHARDS[@]}"; do
+        dir="$DEDI_SERVER_DIR/$shard"
+        if [[ -n "${NEW_IN[$shard]:-}" ]]; then
+            if ! mv -T -- "$dir/save" "$dir/save.sync-tmp"; then
+                rc=1
+                continue
+            fi
+        fi
+        if [[ -n "${OLD_MOVED[$shard]:-}" ]]; then
+            mv -T -- "$dir/save.sync-old" "$dir/save" || rc=1
+        fi
+    done
+    return "$rc"
+}
+
+sync_save() {
+    local src_id dst_id shard dir suffix
+    local -a src_mods=() dst_mods=() only_src=() only_dst=()
+    declare -gA NEW_IN=() OLD_MOVED=()
+
+    src_id="$(caves_shard_id "$SRC_DIR")"
+    dst_id="$(caves_shard_id "$DEDI_SERVER_DIR")"
+    if [[ "$src_id" != "$dst_id" ]]; then
+        print_error "The Caves shard ids differ (in-game: ${src_id:-none}, server: ${dst_id:-none})"
+        print_info "The Master world links its cave portals to the Caves shard id;"
+        print_info "with a different id every cave portal of the copied world would break."
+        print_info "Make the [SHARD] id in both Caves/server.ini files match first."
+        exit "$EXIT_ERROR"
+    fi
+
+    echo
+    echo "Newest snapshot, in-game: $(format_time "$(newest_snapshot_mtime "$SRC_DIR")")"
+    echo "Newest snapshot, server:  $(format_time "$(newest_snapshot_mtime "$DEDI_SERVER_DIR")")"
+
+    mapfile -t src_mods < <(mod_ids_from_overrides "$SRC_DIR")
+    mapfile -t dst_mods < <(mod_ids_from_overrides "$DEDI_SERVER_DIR")
+    mapfile -t only_src < <(comm -23 <(printf '%s\n' "${src_mods[@]}" | sed '/^$/d') \
+        <(printf '%s\n' "${dst_mods[@]}" | sed '/^$/d'))
+    mapfile -t only_dst < <(comm -13 <(printf '%s\n' "${src_mods[@]}" | sed '/^$/d') \
+        <(printf '%s\n' "${dst_mods[@]}" | sed '/^$/d'))
+    if (( ${#only_src[@]} + ${#only_dst[@]} > 0 )); then
+        print_warning "The enabled mods differ"
+        echo "  Only in the in-game cluster: $(join_ids "${only_src[@]}")"
+        echo "  Only on the server: $(join_ids "${only_dst[@]}")"
+        print_info "Run config first to match mods."
+    fi
+
+    echo
+    print_warning "This replaces the server's Master and Caves saves with the in-game ones."
+    if ! ask "Type yes to continue: " || [[ "$REPLY" != "yes" ]]; then
+        print_warning "Aborted; nothing changed"
+        exit "$EXIT_ABORTED"
+    fi
+
+    make_backup
+
+    for shard in "${SHARDS[@]}"; do
+        for suffix in sync-tmp sync-old; do
+            dir="$DEDI_SERVER_DIR/$shard/save.$suffix"
+            if [[ -e "$dir" || -L "$dir" ]]; then
+                fail "Found $dir from an earlier sync; move it away first"
+            fi
+        done
+    done
+
+    # Copy both saves next to the server's first, so a failed copy changes
+    # nothing in use.
+    for shard in "${SHARDS[@]}"; do
+        dir="$DEDI_SERVER_DIR/$shard"
+        if ! cp -a -- "$SRC_DIR/$shard/save" "$dir/save.sync-tmp"; then
+            remove_tmp_copies || true
+            fail "Could not copy the $shard save; the server saves were not changed"
+        fi
+        if [[ ! -d "$dir/save.sync-tmp/session" ]]; then
+            remove_tmp_copies || true
+            fail "The in-game $shard save has no session/ directory; the server saves were not changed"
+        fi
+    done
+
+    for shard in "${SHARDS[@]}"; do
+        dir="$DEDI_SERVER_DIR/$shard"
+        if [[ -e "$dir/save" || -L "$dir/save" ]]; then
+            if ! mv -T -- "$dir/save" "$dir/save.sync-old"; then
+                print_error "Could not move $dir/save aside"
+                break
+            fi
+            OLD_MOVED[$shard]=1
+        fi
+        if ! mv -T -- "$dir/save.sync-tmp" "$dir/save"; then
+            print_error "Could not move the new $shard save into place"
+            break
+        fi
+        NEW_IN[$shard]=1
+    done
+    if [[ -z "${NEW_IN[Master]:-}" || -z "${NEW_IN[Caves]:-}" ]]; then
+        if rollback_swaps; then
+            remove_tmp_copies || true
+            fail "Save sync failed; the server saves were put back unchanged"
+        fi
+        fail "Save sync failed and could not be undone; check save, save.sync-old and save.sync-tmp in Master and Caves"
+    fi
+
+    for shard in "${!OLD_MOVED[@]}"; do
+        dir="$DEDI_SERVER_DIR/$shard/save.sync-old"
+        if [[ -n "$DEDI_SERVER_DIR" ]] && ! rm -rf -- "$dir"; then
+            print_warning "Could not remove $dir; remove it before the next save sync"
+        fi
+    done
+
+    print_success "Replaced the Master and Caves saves with the in-game ones"
+    print_info "The backup stays in: $BACKUP_DIR"
+    print_info "Start the server to play the synced world."
+    return 0
+}
+
 main() {
     local command="${1:-}" source=""
 
     case "$command" in
-        config) ;;
+        config|save) ;;
         -h|--help|help) usage; return 0 ;;
         *) usage >&2; return "$EXIT_USAGE" ;;
     esac
@@ -311,6 +462,7 @@ main() {
     preflight "$source"
     case "$command" in
         config) sync_config ;;
+        save) sync_save ;;
     esac
 }
 

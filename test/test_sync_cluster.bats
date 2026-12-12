@@ -327,3 +327,127 @@ start_cluster_decoy() {
   [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
   [ -z "$(backups)" ]
 }
+
+@test "usage lists the save subcommand" {
+  run bash "$SYNC" --help < /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"config|save"* ]]
+  run bash "$SYNC" save --bogus < /dev/null
+  [ "$status" -eq 64 ]
+}
+
+@test "save aborts without yes and changes nothing" {
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  run bash "$SYNC" save --source "$SRC" <<< "no"
+  [ "$status" -eq 3 ]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  [ -z "$(backups)" ]
+  run bash "$SYNC" save --source "$SRC" <<< "y"
+  [ "$status" -eq 3 ]
+  run bash "$SYNC" save --source "$SRC" < /dev/null
+  [ "$status" -eq 3 ]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  [ -z "$(backups)" ]
+}
+
+@test "save prints the newest snapshot time of both sides" {
+  touch -d "2026-01-02 03:04:05" "$SRC/Master/save/session/ABCDEF/0000000005"
+  touch -d "2026-01-01 00:00:00" "$SRC/Caves/save/session/ABCDEF/0000000005"
+  touch -d "2025-11-12 13:14:15" "$DEDI_SERVER_DIR"/{Master,Caves}/save/session/123456/0000000001
+  run bash "$SYNC" save --source "$SRC" <<< "no"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"2026-01-02 03:04:05"* && "$output" == *"2025-11-12 13:14:15"* ]]
+}
+
+@test "save refuses when Caves shard ids differ" {
+  printf '[SHARD]\nis_master = false\nname = Caves\nid = 222\n' > "$DEDI_SERVER_DIR/Caves/server.ini"
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  run bash "$SYNC" save --source "$SRC" <<< "yes"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"111"* && "$output" == *"222"* && "$output" == *"portal"* ]]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  [ -z "$(backups)" ]
+}
+
+@test "save warns when the mod sets differ" {
+  run bash "$SYNC" save --source "$SRC" <<< "no"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"Run config first"* ]]
+  [[ "$output" == *"222 333"* && "$output" == *"444"* ]]
+  cp "$SRC/Master/modoverrides.lua" "$DEDI_SERVER_DIR/Master/modoverrides.lua"
+  cp "$SRC/Caves/modoverrides.lua" "$DEDI_SERVER_DIR/Caves/modoverrides.lua"
+  run bash "$SYNC" save --source "$SRC" <<< "no"
+  [ "$status" -eq 3 ]
+  [[ "$output" != *"Run config first"* ]]
+}
+
+@test "save replaces both shard saves after yes" {
+  src_sum="$(tree_sum "$SRC")"
+  run bash "$SYNC" save --source "$SRC" <<< "yes"
+  [ "$status" -eq 0 ]
+  for shard in Master Caves; do
+    [ "$(cat "$DEDI_SERVER_DIR/$shard/save/session/ABCDEF/0000000005")" = "src snapshot $shard" ]
+    [ ! -e "$DEDI_SERVER_DIR/$shard/save/session/123456" ]
+    [ -z "$(compgen -G "$DEDI_SERVER_DIR/$shard/save.sync-*" || true)" ]
+    [ "$(cat "$DEDI_SERVER_DIR/$shard/leveldataoverride.lua")" = "dedi level $shard" ]
+  done
+  backup="$(backups)"
+  [ "$(cat "$backup/Master/save/session/123456/0000000001")" = "dedi snapshot Master" ]
+  [ "$(tree_sum "$SRC")" = "$src_sum" ]
+  [ "$(cat "$DEDI_SERVER_DIR/cluster_token.txt")" = "madeup-token" ]
+}
+
+@test "save asks for the cluster and then for yes" {
+  run bash "$SYNC" save < <(printf 'y\nyes\n')
+  [ "$status" -eq 0 ]
+  [ -f "$DEDI_SERVER_DIR/Caves/save/session/ABCDEF/0000000005" ]
+}
+
+@test "save refuses when a stale save.sync-tmp exists" {
+  mkdir -p "$DEDI_SERVER_DIR/Caves/save.sync-tmp/session"
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  run bash "$SYNC" save --source "$SRC" <<< "yes"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"save.sync-tmp"* ]]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+}
+
+@test "save refuses when a stale save.sync-old exists" {
+  mkdir -p "$DEDI_SERVER_DIR/Master/save.sync-old"
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  run bash "$SYNC" save --source "$SRC" <<< "yes"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"save.sync-old"* ]]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+}
+
+@test "save keeps both old saves when the second copy fails" {
+  if (( EUID == 0 )); then skip "root can read unreadable directories"; fi
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  chmod 000 "$SRC/Caves/save"
+  run bash "$SYNC" save --source "$SRC" <<< "yes"
+  chmod 755 "$SRC/Caves/save"
+  [ "$status" -eq 1 ]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  backup="$(backups)"
+  [ -n "$backup" ]
+  [[ "$output" == *"cp -a \"$backup/.\" \"$DEDI_SERVER_DIR/\""* ]]
+}
+
+@test "save refuses a source save without session/" {
+  mv "$SRC/Master/save/session" "$SRC/Master/save/other"
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  run bash "$SYNC" save --source "$SRC" <<< "yes"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"session"* ]]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+}
+
+@test "save puts the first shard back when the second swap fails" {
+  stub_cmd mv 'if [[ "${!#}" == */Caves/save.sync-old ]]; then exit 1; fi; exec /usr/bin/mv "$@"'
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  run bash "$SYNC" save --source "$SRC" <<< "yes"
+  [ "$status" -eq 1 ]
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  [[ "$output" == *"cp -a"* ]]
+}
