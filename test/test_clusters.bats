@@ -107,6 +107,40 @@ file_at() {
   [ -n "$stderr" ]
 }
 
+@test "merge_cluster_ini rejects an empty src" {
+  : > "$TEST_DIR/src.ini"
+  printf '[GAMEPLAY]\nmax_players = 4\n\n[SHARD]\nshard_enabled = true\n' > "$TEST_DIR/dst.ini"
+  run --separate-stderr merge_cluster_ini "$TEST_DIR/src.ini" "$TEST_DIR/dst.ini"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+}
+
+@test "merge_cluster_ini fails when dst is missing" {
+  printf '[GAMEPLAY]\nmax_players = 6\n' > "$TEST_DIR/src.ini"
+  run --separate-stderr merge_cluster_ini "$TEST_DIR/src.ini" "$TEST_DIR/none.ini"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+}
+
+@test "merge_cluster_ini keeps dst SHARD when src has only GAMEPLAY" {
+  printf '[GAMEPLAY]\nmax_players = 6\n' > "$TEST_DIR/src.ini"
+  printf '[GAMEPLAY]\nmax_players = 4\n\n[SHARD]\nshard_enabled = true\n' > "$TEST_DIR/dst.ini"
+  run merge_cluster_ini "$TEST_DIR/src.ini" "$TEST_DIR/dst.ini"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'[GAMEPLAY]\nmax_players = 6\n\n\n[SHARD]\nshard_enabled = true' ]
+}
+
+@test "merge_cluster_ini reads relative paths that look like assignments" {
+  cd "$TEST_DIR"
+  printf '[MISC]\nconsole_enabled = true\n' > "a=src.ini"
+  printf '[MISC]\nconsole_enabled = false\n' > "b=dst.ini"
+  run merge_cluster_ini "a=src.ini" "b=dst.ini" < /dev/null
+  [ "$status" -eq 0 ]
+  [ "$output" = $'[MISC]\nconsole_enabled = true' ]
+}
+
 @test "backup_dedi_cluster copies the cluster and prints only the path" {
   mkdir -p "$DEDI_SERVER_DIR/Master/save"
   printf '[GAMEPLAY]\nmax_players = 4\n' > "$DEDI_SERVER_DIR/cluster.ini"

@@ -30,7 +30,8 @@ find_game_clusters() {
 # In those sections a src value wins, dst-only keys stay in dst order and
 # src-only keys are appended; key lines are copied verbatim. Every other
 # section (SHARD, ...) and the lines before the first section come from dst
-# only. Returns 1 (message on stderr) if a file cannot be read.
+# only. Returns 1 (message on stderr, nothing on stdout) if a file cannot
+# be read or src is empty.
 merge_cluster_ini() {
     local src="$1" dst="$2" file
     for file in "$src" "$dst"; do
@@ -39,7 +40,21 @@ merge_cluster_ini() {
             return 1
         fi
     done
+    if [[ ! -s "$src" ]]; then
+        print_error "Source cluster.ini is empty: $src" >&2
+        return 1
+    fi
+    # awk would read a relative path that looks like "name=value" as a
+    # variable assignment; a "./" prefix keeps it a file name.
+    if [[ "$src" != /* ]]; then
+        src="./$src"
+    fi
+    if [[ "$dst" != /* ]]; then
+        dst="./$dst"
+    fi
 
+    # The part=src / part=dst operands mark which file a line comes from;
+    # FNR == NR would misread dst as src if src had no lines.
     awk '
         function trim(s) {
             sub(/^[ \t\r]+/, "", s)
@@ -83,7 +98,7 @@ merge_cluster_ini() {
 
         # First file: src. Remember synced sections, their key order and
         # the raw line of every key.
-        FNR == NR {
+        part == "src" {
             name = header_name($0)
             if (name != "") {
                 sec = name
@@ -108,7 +123,7 @@ merge_cluster_ini() {
         }
 
         # Second file: dst. Keep the preamble and every section in order.
-        {
+        part == "dst" {
             name = header_name($0)
             if (name != "") {
                 cur = name
@@ -181,7 +196,7 @@ merge_cluster_ini() {
                 }
             }
         }
-    ' "$src" "$dst"
+    ' part=src "$src" part=dst "$dst"
     return 0
 }
 
