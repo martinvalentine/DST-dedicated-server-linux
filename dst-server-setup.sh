@@ -489,164 +489,63 @@ step_configure_mods() {
 # Returns: 0 on success, 1 on failure
 step_start_server() {
     print_step 8 "Starting DST Server"
-    
-    local server_exe="$SERVER_DIR/bin64/dontstarve_dedicated_server_nullrenderer_x64"
-    
+
+    local server_exe="$SERVER_DIR/bin64/$SERVER_EXE_NAME"
+    local manager="$SCRIPT_DIR/dst-server-manager.sh"
+    local choice verb rc=0
+
     # Verify server executable exists
     if [[ ! -f "$server_exe" ]]; then
         print_error "Server executable not found: $server_exe"
         print_info "Please run Step 3 to install the DST server"
         return 1
     fi
-    
+
     # Display startup commands
     echo
     print_info "Server startup commands:"
     echo
-    echo -e "  ${CYAN}cd $SERVER_DIR/bin64${NC}"
-    echo -e "  ${CYAN}./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master${NC}"
-    echo -e "  ${CYAN}./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves${NC}"
+    echo -e "  ${CYAN}cd \"$SERVER_DIR/bin64\"${NC}"
+    echo -e "  ${CYAN}./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master${NC}"
+    echo -e "  ${CYAN}./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Caves${NC}"
     echo
-    
+
     # Prompt for startup method
     echo
     print_info "How would you like to start the server?"
-    echo "  1) Background processes (original method)"
-    echo "  2) Separate terminal windows (recommended for monitoring)"
-    echo "  3) Don't start now (manual start later)"
+    echo "  1) Background"
+    echo "  2) Separate terminal windows"
+    echo "  3) tmux (headless)"
+    echo "  4) Don't start now"
     echo
-    
-    local choice
-    read -rp "Enter choice [1-3]: " choice
-    
+
+    read -rp "Enter choice [1-4]: " choice
+
     case "$choice" in
-        1)
-            # Background processes method
-            cd "$SERVER_DIR/bin64" || {
-                print_error "Failed to change to server directory: $SERVER_DIR/bin64"
-                return 1
-            }
-            
-            print_info "Starting Master shard in background..."
-            ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master &
-            local master_pid=$!
-            
-            sleep 2
-            
-            print_info "Starting Caves shard in background..."
-            ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves &
-            local caves_pid=$!
-            
-            cd - >/dev/null || true
-            
-            echo
-            print_success "Server started in background!"
-            echo
-            print_info "Process Information:"
-            echo "  Master PID: $master_pid"
-            echo "  Caves PID: $caves_pid"
-            echo
-            print_info "Log Files:"
-            echo "  Master: $DEDI_SERVER_DIR/Master/server_log.txt"
-            echo "  Caves: $DEDI_SERVER_DIR/Caves/server_log.txt"
-            ;;
-            
-        2)
-            # Separate terminal windows method
-            print_info "Detecting terminal emulator..."
-            
-            local term_cmd=""
-            if command -v kitty &>/dev/null; then
-                term_cmd="kitty"
-            elif command -v gnome-terminal &>/dev/null; then
-                term_cmd="gnome-terminal"
-            elif command -v konsole &>/dev/null; then
-                term_cmd="konsole"
-            elif command -v xfce4-terminal &>/dev/null; then
-                term_cmd="xfce4-terminal"
-            elif command -v xterm &>/dev/null; then
-                term_cmd="xterm"
-            else
-                print_error "No supported terminal emulator found!"
-                print_info "Please install: kitty, gnome-terminal, konsole, xfce4-terminal, or xterm"
-                return 1
-            fi
-            
-            print_info "Using terminal: $term_cmd"
-            
-            # Launch Master in new terminal
-            print_info "Opening Master shard in new terminal..."
-            case "$term_cmd" in
-                kitty)
-                    kitty --title="DST Master Shard" bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash" &
-                    ;;
-                gnome-terminal)
-                    gnome-terminal --title="DST Master Shard" -- bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash" &
-                    ;;
-                konsole)
-                    konsole --title "DST Master Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash" &
-                    ;;
-                xfce4-terminal)
-                    xfce4-terminal --title="DST Master Shard" -e "bash -c 'cd $SERVER_DIR/bin64 && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash'" &
-                    ;;
-                xterm)
-                    xterm -title "DST Master Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash" &
-                    ;;
-            esac
-            
-            sleep 3
-            
-            # Launch Caves in new terminal
-            print_info "Opening Caves shard in new terminal..."
-            case "$term_cmd" in
-                kitty)
-                    kitty --title="DST Caves Shard" bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash" &
-                    ;;
-                gnome-terminal)
-                    gnome-terminal --title="DST Caves Shard" -- bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash" &
-                    ;;
-                konsole)
-                    konsole --title "DST Caves Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash" &
-                    ;;
-                xfce4-terminal)
-                    xfce4-terminal --title="DST Caves Shard" -e "bash -c 'cd $SERVER_DIR/bin64 && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash'" &
-                    ;;
-                xterm)
-                    xterm -title "DST Caves Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash" &
-                    ;;
-            esac
-            
-            echo
-            print_success "Server started in separate terminal windows!"
-            echo
-            print_info "Two new terminal windows have been opened:"
-            echo "  - Master Shard (Overworld)"
-            echo "  - Caves Shard (Underground)"
-            echo
-            print_info "You can see the server output in each window."
-            print_info "Close the terminal windows to stop the servers."
-            ;;
-            
-        3)
-            print_info "You can start the server manually using the commands above"
+        1) verb="start-bg" ;;
+        2) verb="start-terminals" ;;
+        3) verb="start-tmux" ;;
+        4)
+            print_info "Start the server later with: bash \"$manager\""
             print_success "Setup complete! Server is ready to start."
             return 0
             ;;
-            
         *)
             print_error "Invalid choice. Please run the wizard again."
             return 1
             ;;
     esac
-    
+
+    # The manager reads the same paths and cluster from the environment.
+    CLUSTER_NAME="$CLUSTER_NAME" SERVER_DIR="$SERVER_DIR" KLEI_DIR="$KLEI_DIR" \
+        bash "$manager" "$verb" || rc=$?
+    if (( rc != 0 )); then
+        return "$rc"
+    fi
+
     echo
-    print_info "To stop the server:"
-    echo "  kill $master_pid $caves_pid"
-    echo
-    print_info "To view logs in real-time:"
-    echo "  tail -f $DEDI_SERVER_DIR/Master/server_log.txt"
-    echo "  tail -f $DEDI_SERVER_DIR/Caves/server_log.txt"
-    
+    print_info "Manage the server (stop, status, logs, update) with:"
+    echo "  bash \"$manager\""
     return 0
 }
 
@@ -825,7 +724,7 @@ main() {
     print_info "Players can connect to your server from the server browser."
     echo
     print_info "Server Details:"
-    echo "  Cluster: MyDediServer"
+    echo "  Cluster: $CLUSTER_NAME"
     echo "  Location: $DEDI_SERVER_DIR"
     echo
     print_success "Happy gaming!"

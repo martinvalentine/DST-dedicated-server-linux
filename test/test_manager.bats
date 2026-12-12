@@ -299,3 +299,27 @@ echo stock > "$2/mods/dedicated_server_mods_setup.lua"'
   [ "$status" -eq 1 ]
   [ "$(cat "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua")" = 'ServerModSetup("123")' ]
 }
+
+@test "wizard step 8 delegates to the manager" {
+  repo="$TEST_DIR/repo"; mkdir -p "$repo"
+  cp -r ./dst-server-setup.sh ./lib ./scripts "$repo/"
+  printf '#!/bin/bash\necho "$* cluster=$CLUSTER_NAME" >> "$TEST_DIR/manager.log"\n' \
+    > "$repo/dst-server-manager.sh"
+  run bash -c 'source "$1"; step_start_server' _ "$repo/dst-server-setup.sh" <<< 3
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_DIR/manager.log")" = "start-tmux cluster=$CLUSTER_NAME" ]
+  [[ "$output" == *"-cluster $CLUSTER_NAME -shard Master"* ]]
+  [[ "$output" != *"MyDediServer"* ]]
+  run bash -c 'source "$1"; step_start_server' _ "$repo/dst-server-setup.sh" <<< 4
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$TEST_DIR/manager.log")" -eq 1 ]
+}
+
+@test "wizard step 8 returns the manager's failure" {
+  repo="$TEST_DIR/repo"; mkdir -p "$repo"
+  cp -r ./dst-server-setup.sh ./lib ./scripts "$repo/"
+  printf '#!/bin/bash\necho "$*" >> "$TEST_DIR/manager.log"; exit 1\n' > "$repo/dst-server-manager.sh"
+  run bash -c 'source "$1"; step_start_server' _ "$repo/dst-server-setup.sh" <<< 1
+  [ "$status" -eq 1 ]
+  [ "$(cat "$TEST_DIR/manager.log")" = "start-bg" ]
+}
