@@ -553,6 +553,19 @@ echo stock > "$2/mods/dedicated_server_mods_setup.lua"'
   [ "$(cat "$TEST_DIR/manager.log")" = "start-bg" ]
 }
 
+@test "wizard summary does not claim a running server when the start is skipped" {
+  repo="$TEST_DIR/repo"; mkdir -p "$repo"
+  cp -r ./dst-server-setup.sh ./lib ./scripts "$repo/"
+  printf '#!/bin/bash\nexit 0\n' > "$repo/dst-server-manager.sh"
+  run bash -c 'source "$1"; step_start_server && print_final_summary' _ "$repo/dst-server-setup.sh" <<< 4
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"now running"* ]]
+  [[ "$output" == *"The server is not running yet"* ]]
+  run bash -c 'source "$1"; step_start_server && print_final_summary' _ "$repo/dst-server-setup.sh" <<< 3
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Your server is now running!"* ]]
+}
+
 # Usage: wizard_repo <manager stub body>
 # Copy the wizard into $TEST_DIR/repo next to a stub manager.
 wizard_repo() {

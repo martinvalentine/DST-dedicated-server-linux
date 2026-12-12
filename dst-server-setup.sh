@@ -759,6 +759,9 @@ step_configure_mods() {
     return 0
 }
 
+# Set to 1 by step 8 once the manager has started the server
+SERVER_STARTED=0
+
 # Step 8: Start Server
 # Displays startup commands and launches Master and Caves shards as background processes
 # Returns: 0 on success, 1 on failure
@@ -817,6 +820,7 @@ step_start_server() {
     if (( rc != 0 )); then
         return "$rc"
     fi
+    SERVER_STARTED=1
 
     echo
     print_info "Manage the server (stop, status, logs, update) with:"
@@ -921,6 +925,29 @@ handle_interrupt() {
 # Main Execution Flow
 # ============================================================================
 
+# Usage: print_final_summary
+# Prints the closing summary; claims a running server only when step 8
+# started one.
+print_final_summary() {
+    echo
+    echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
+    echo -e "${GREEN}${BOLD}  ✓ Setup Complete! Your DST server is ready.              ${NC}"
+    echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
+    echo
+    if (( SERVER_STARTED )); then
+        print_info "Your server is now running!"
+        print_info "Players can connect to your server from the server browser."
+    else
+        print_info "The server is not running yet; start it with: bash \"$SCRIPT_DIR/dst-server-manager.sh\""
+    fi
+    echo
+    print_info "Server Details:"
+    echo "  Cluster: $CLUSTER_NAME"
+    echo "  Location: $DEDI_SERVER_DIR"
+    echo
+    print_success "Happy gaming!"
+}
+
 # Main function - orchestrates the entire setup wizard
 # Executes all 8 steps sequentially and handles failures appropriately
 # Returns: Appropriate exit code based on success or failure point
@@ -1003,21 +1030,7 @@ main() {
         exit $EXIT_SERVER_START_FAILED
     }
     
-    # Display final success message
-    echo
-    echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
-    echo -e "${GREEN}${BOLD}  ✓ Setup Complete! Your DST server is ready.              ${NC}"
-    echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
-    echo
-    print_info "Your server is now running!"
-    print_info "Players can connect to your server from the server browser."
-    echo
-    print_info "Server Details:"
-    echo "  Cluster: $CLUSTER_NAME"
-    echo "  Location: $DEDI_SERVER_DIR"
-    echo
-    print_success "Happy gaming!"
-    
+    print_final_summary
     exit $EXIT_SUCCESS
 }
 
