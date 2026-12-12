@@ -110,7 +110,7 @@ Stop the server first, then:
 Runs SteamCMD `app_update`. The update resets files in `mods/`, so
 `dedicated_server_mods_setup.lua` and `modsettings.lua` are saved first and
 restored if the update changed them. Afterwards `steamclient.so` is refreshed
-again.
+again. The setup wizard updates an installed server the same way.
 
 ## Sync From an In-Game Cluster
 
@@ -135,10 +135,19 @@ you choose one.
 
 Before anything changes, the server cluster is copied to
 `~/.klei/DoNotStarveTogether/MyDediServer.backup-YYYYMMDD-HHMMSS`. Backups are
-never deleted. To restore one:
+never deleted. To restore one after `config`:
 ```bash
 cp -a "<backup>/." ~/.klei/DoNotStarveTogether/MyDediServer/
 ```
+After `save`, move the current saves aside first, so no file of the synced
+world stays behind:
+```bash
+cd ~/.klei/DoNotStarveTogether/MyDediServer
+mv -T Master/save Master/save.before-restore
+mv -T Caves/save Caves/save.before-restore
+cp -a "<backup>/." ./
+```
+A failed sync prints these commands with its own paths.
 
 Exit codes: 0 done, 1 error, 2 server or game running, 3 aborted, 64 usage.
 
