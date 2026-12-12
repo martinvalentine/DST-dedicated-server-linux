@@ -150,14 +150,12 @@ Example: `CLUSTER_NAME=Other ./dst-server-manager.sh status`
 .
 ├── dst-server-setup.sh      # First-time setup wizard
 ├── dst-server-manager.sh    # Server management menu and verbs
-├── fix-steam-workshop.sh    # Older entry point; runs scripts/fix-steam-workshop.sh
 ├── lib/
 │   ├── common.sh            # Paths, output helpers, steamclient, server processes
 │   ├── mods.sh              # Mod IDs, install state, mods setup file
 │   └── clusters.sh          # In-game cluster discovery, cluster.ini merge, backup
 ├── scripts/
 │   ├── fix-steam-workshop.sh    # Fix mod download issues
-│   ├── sync-cluster.sh          # Sync config or save from an in-game cluster
-│   └── start-dst-terminals.sh   # Shortcut for start-terminals
+│   └── sync-cluster.sh          # Sync config or save from an in-game cluster
 └── test/                    # Bats tests (run: bats test/)
 ```
