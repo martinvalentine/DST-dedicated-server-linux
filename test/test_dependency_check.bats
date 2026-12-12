@@ -139,3 +139,16 @@ MOCK_SCRIPT
     [[ "$output" == *"base-devel"* ]]
     [[ "$output" == *"lib32-glibc"* ]]
 }
+
+# tmux is only needed for headless mode, so a missing tmux must not fail step 1
+@test "missing tmux only warns" {
+    create_mock_pacman "tmux"
+
+    export PATH="$TEST_DIR:$PATH"
+
+    run step_check_dependencies
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"tmux"* ]]
+    [[ "$output" == *"All dependencies satisfied"* ]]
+}

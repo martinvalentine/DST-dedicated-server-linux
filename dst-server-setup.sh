@@ -154,7 +154,12 @@ step_check_dependencies() {
             missing+=("$dep")
         fi
     done
-    
+
+    # tmux is optional: only headless mode needs it, so it never fails the step
+    if ! pacman -Qi tmux &>/dev/null; then
+        print_warning "tmux is not installed (needed for headless mode): sudo pacman -S tmux"
+    fi
+
     # Report results
     if [[ ${#missing[@]} -gt 0 ]]; then
         echo
