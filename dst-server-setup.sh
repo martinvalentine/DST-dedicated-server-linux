@@ -572,6 +572,12 @@ _migrate_first_cluster() {
     MIGRATE_TMP=""
     _unregister_temp_dir "$tmp"
 
+    # A token placed by hand before the first run stays in use
+    if [[ -n "$leftover" && -f "$leftover/cluster_token.txt" && ! -e "$dest/cluster_token.txt" ]] \
+        && cp -p -- "$leftover/cluster_token.txt" "$dest/cluster_token.txt"; then
+        print_info "Kept the cluster token from: $leftover"
+    fi
+
     echo
     print_success "Cluster migrated successfully!"
     print_info "Configuration files copied to: $DEDI_SERVER_DIR"

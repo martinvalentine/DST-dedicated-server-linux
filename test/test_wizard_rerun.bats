@@ -367,6 +367,29 @@ set_caves_id() {
     [ -z "$(compgen -G "$TEST_DIR/disk2/.MyDedi.migrate-tmp.*" || true)" ]
 }
 
+@test "first migration keeps a token found among the leftovers" {
+    make_game_cluster "$GAME"
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "hand-placed" > "$DEDI_SERVER_DIR/cluster_token.txt"
+    chmod 600 "$DEDI_SERVER_DIR/cluster_token.txt"
+    step5 ""
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEDI_SERVER_DIR/cluster_token.txt")" = "hand-placed" ]
+    [ "$(stat -c %a "$DEDI_SERVER_DIR/cluster_token.txt")" = "600" ]
+    [[ "$output" == *"Kept the cluster token"* ]]
+    [[ "$output" != *"hand-placed"* ]]
+}
+
+@test "first migration prefers the in-game cluster's own token" {
+    make_game_cluster "$GAME"
+    echo "from-game" > "$GAME/cluster_token.txt"
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "hand-placed" > "$DEDI_SERVER_DIR/cluster_token.txt"
+    step5 ""
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DEDI_SERVER_DIR/cluster_token.txt")" = "from-game" ]
+}
+
 @test "a successful first migration leaves nothing for the exit cleanup" {
     make_game_cluster "$GAME"
     run bash -c 'source "$1"; trap cleanup EXIT; step_migrate_cluster' _ "$WIZARD" < /dev/null
