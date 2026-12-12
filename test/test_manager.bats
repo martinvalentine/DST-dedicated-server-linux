@@ -339,7 +339,7 @@ printf "%s\n" "$@" > "$TEST_DIR/term.$$.log"'
   start_fake_server Master
   run start_server_tmux
   [ "$status" -eq 1 ]; [[ "$output" == *"already running"* ]]
-  ! grep -q new-session "$TEST_DIR/tmux.log"
+  ! grep -q new-session "$TEST_DIR/tmux.log" 2>/dev/null || false
   [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = old64 ]
 }
 
@@ -438,7 +438,7 @@ esac"
   run stop_server
   [ "$status" -eq 0 ]
   [ -z "$(server_pids)" ]
-  ! grep -q send-keys "$TEST_DIR/tmux.log" 2>/dev/null
+  ! grep -q send-keys "$TEST_DIR/tmux.log" 2>/dev/null || false
   [[ "$output" == *"SIGINT"* && "$output" != *"SIGTERM"* ]]
   kill -0 "$unrelated"
 }

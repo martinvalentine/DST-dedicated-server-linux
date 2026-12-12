@@ -181,8 +181,8 @@ create_modoverrides() {
     grep -q 'ServerModSetup("2032685784")' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
     
     # Should not extract non-numeric patterns
-    ! grep -q 'ServerModSetup("abc")' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
-    ! grep -q 'local-mod' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
+    ! grep -q 'ServerModSetup("abc")' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua" || false
+    ! grep -q 'local-mod' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua" || false
     
     # Total should be 2 valid mods
     [ "$(grep -c 'ServerModSetup' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua")" -eq 2 ]

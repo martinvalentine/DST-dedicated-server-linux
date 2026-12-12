@@ -187,7 +187,8 @@ start_cluster_decoy() {
   run bash "$SYNC" config --source "$SRC" < /dev/null
   [ "$status" -eq 0 ]
   backup="$(backups)"
-  [ -n "$backup" ] && [ "$(wc -l <<< "$backup")" -eq 1 ]
+  [ -n "$backup" ]
+  [ "$(wc -l <<< "$backup")" -eq 1 ]
   [ "$(cat "$backup/cluster.ini")" = "$old_ini" ]
   [ "$(cat "$backup/Master/leveldataoverride.lua")" = "dedi level Master" ]
   [[ "$output" == *"$backup"* ]]

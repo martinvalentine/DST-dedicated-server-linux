@@ -109,7 +109,7 @@ write_overrides() {
   [ "$status" -eq 0 ]
   f="$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
   [ "$(grep -c 'ServerModCollectionSetup("999")' "$f")" -eq 1 ]
-  ! grep -q '"7"' "$f"
+  ! grep -q '"7"' "$f" || false
 }
 
 @test "write_mods_setup with no ids keeps only header and collections" {
@@ -120,7 +120,7 @@ write_overrides() {
   f="$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
   [ "$(wc -l < "$f")" -eq 3 ]
   grep -q 'ServerModCollectionSetup("999")' "$f"
-  ! grep -q 'ServerModSetup(' "$f"
+  ! grep -q 'ServerModSetup(' "$f" || false
 }
 
 @test "mods_setup_ids skips commented example lines" {

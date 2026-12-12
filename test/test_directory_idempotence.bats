@@ -168,7 +168,7 @@ teardown() {
     [[ "$output" == *"Directory exists:"* ]]
     
     # Should not show any "Created:" messages
-    ! [[ "$output" == *"Created:"* ]]
+    [[ "$output" != *"Created:"* ]]
 }
 
 # Property test: Nested directory creation works correctly

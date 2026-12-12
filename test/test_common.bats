@@ -93,7 +93,8 @@ teardown() {
 @test "server_pids ignores wrappers whose argv contains the launch string" {
   start_decoy "./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master; exec bash"
   start_decoy "new-session -d ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master"
-  run server_pids; [ -z "$output" ]; ! is_server_running
+  run server_pids; [ -z "$output" ]
+  ! is_server_running || false
 }
 
 @test "is_server_running is false with no server" { ! is_server_running; }
