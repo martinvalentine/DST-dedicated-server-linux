@@ -66,7 +66,7 @@ Legacy Workshop mods can fail with `OnDownloadPublishedFile [16]` because the `s
 ./dst-server-manager.sh check-mods
 ```
 
-Lists every mod in `dedicated_server_mods_setup.lua` with its install state per shard, and the failed downloads found in the shard logs. Exit code 1 means a mod is missing or a download failed. Run it after the server has started once.
+Lists every mod in `dedicated_server_mods_setup.lua` with its install state per shard, and the failed downloads found in the shard logs. Exit code 1 means a mod is `missing` or `pending-legacy`, a download failed, or `dedicated_server_mods_setup.lua` does not exist. Run it after the server has started once.
 
 Install states:
 - `ugc`: installed per shard in `ugc_mods/`.
@@ -134,8 +134,8 @@ Type in a server console (in tmux, attach first, then `Ctrl+B` and select the wi
 | `SERVER_DIR` | `~/steamapps/DST` | DST server install |
 | `KLEI_DIR` | `~/.klei/DoNotStarveTogether` | Cluster folder; another path is passed to the server as `-persistent_storage_root` and `-conf_dir` |
 | `CLUSTER_NAME` | `MyDediServer` | Server cluster name |
-| `STEAMCMD_DIR` | none | SteamCMD folder; when unset, `~/.steam/steamcmd`, `~/Steam/steamcmd`, `~/steamcmd` and the system dir are searched |
-| `DST_SYSTEM_STEAMCMD_DIR` | `/usr/lib/steamcmd` | System SteamCMD folder |
+| `STEAMCMD_DIR` | none | SteamCMD folder that `steamclient.so` is copied from (installs and updates run `steamcmd` from `PATH`); when unset, `~/.steam/steamcmd`, `~/Steam/steamcmd`, `~/steamcmd` and the system dir are searched |
+| `DST_SYSTEM_STEAMCMD_DIR` | `/usr/lib/steamcmd` | System SteamCMD folder, searched last for `steamclient.so` |
 | `TMUX_BIN` | `tmux` | tmux binary |
 | `TMUX_SESSION` | `dst` | tmux session name |
 | `STOP_TIMEOUT` | `60` | Seconds before SIGTERM |
@@ -150,6 +150,7 @@ Example: `CLUSTER_NAME=Other ./dst-server-manager.sh status`
 .
 ├── dst-server-setup.sh      # First-time setup wizard
 ├── dst-server-manager.sh    # Server management menu and verbs
+├── fix-steam-workshop.sh    # Older entry point; runs scripts/fix-steam-workshop.sh
 ├── lib/
 │   ├── common.sh            # Paths, output helpers, steamclient, server processes
 │   ├── mods.sh              # Mod IDs, install state, mods setup file
