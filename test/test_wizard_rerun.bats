@@ -1,0 +1,167 @@
+#!/usr/bin/env bats
+# Tests for re-running the setup wizard on an existing install: step 5
+# (cluster migration) and step 6 (cluster token). Everything runs in a fake
+# HOME with a copy of the repo whose sync script is a logging stub; the
+# in-game clusters have names unique to this run and the game client's comm
+# prefix is one no real process has.
+
+load helpers/common
+
+setup() {
+    setup_fake_env
+    export DST_GAME_COMM_PREFIX="nogame$$"
+    source lib/common.sh
+    repo="$TEST_DIR/repo"
+    mkdir -p "$repo"
+    cp -r ./dst-server-setup.sh ./dst-server-manager.sh ./lib ./scripts "$repo/"
+    WIZARD="$repo/dst-server-setup.sh"
+    GAME_ID="123"
+    GAME_NAME="Cluster_1$$"
+    GAME="$KLEI_DIR/$GAME_ID/$GAME_NAME"
+}
+
+teardown() {
+    if [[ -n "${TEST_DIR:-}" && -d "$TEST_DIR" ]]; then
+        chmod -R u+rwX "$TEST_DIR" 2>/dev/null || true
+    fi
+    teardown_fake_env
+}
+
+# Usage: stub_sync [exit code...]
+# Replace the repo copy's sync script with one that logs its arguments to
+# $TEST_DIR/sync.log and exits with the next code from the list (default 0).
+stub_sync() {
+    printf '%s\n' "$@" > "$TEST_DIR/sync.codes"
+    cat > "$repo/scripts/sync-cluster.sh" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$TEST_DIR/sync.log"
+n=$(wc -l < "$TEST_DIR/sync.log")
+code=$(sed -n "${n}p" "$TEST_DIR/sync.codes")
+exit "${code:-0}"
+EOF
+    chmod +x "$repo/scripts/sync-cluster.sh"
+    return 0
+}
+
+# Usage: make_game_cluster <dir>
+make_game_cluster() {
+    mkdir -p "$1/Master" "$1/Caves"
+    echo "[GAMEPLAY]" > "$1/cluster.ini"
+    return 0
+}
+
+make_dedi() {
+    mkdir -p "$DEDI_SERVER_DIR/Master/save/session/x" "$DEDI_SERVER_DIR/Caves"
+    printf '[SHARD]\nshard_enabled = true\n' > "$DEDI_SERVER_DIR/cluster.ini"
+    echo "world" > "$DEDI_SERVER_DIR/Master/save/session/x/0000000001"
+    echo "madeup-token" > "$DEDI_SERVER_DIR/cluster_token.txt"
+    return 0
+}
+
+tree_sum() {
+    (cd "$1" && find . -print0 | LC_ALL=C sort -z \
+        | xargs -0 -I{} sh -c 'if [ -f "$1" ]; then sha256sum "$1"; else echo "$1"; fi' _ {} \
+        | sha256sum)
+}
+
+# Usage: step5 <stdin text>   (empty argument → stdin from /dev/null)
+step5() {
+    if [[ -z "${1:-}" ]]; then
+        run bash -c 'source "$1"; step_migrate_cluster' _ "$WIZARD" < /dev/null
+    else
+        run bash -c 'source "$1"; step_migrate_cluster' _ "$WIZARD" <<< "$1"
+    fi
+}
+
+@test "rerun keeps an existing cluster when stdin is empty" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    sum="$(tree_sum "$DEDI_SERVER_DIR")"
+    step5 ""
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Keeping the current server cluster"* ]]
+    [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$sum" ]
+    [ ! -e "$TEST_DIR/sync.log" ]
+}
+
+@test "rerun keeps an existing cluster on an unknown answer" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    sum="$(tree_sum "$DEDI_SERVER_DIR")"
+    step5 "x"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Keeping the current server cluster"* ]]
+    [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$sum" ]
+    [ ! -e "$TEST_DIR/sync.log" ]
+}
+
+@test "rerun shows the menu and the newest snapshot" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    step5 ""
+    [[ "$output" == *"Server cluster already set up: $DEDI_SERVER_DIR"* ]]
+    [[ "$output" == *"Newest world snapshot: "[0-9]* ]]
+    [[ "$output" == *"1) Keep the current server cluster (default)"* ]]
+    [[ "$output" == *"2) Update settings and mods from an in-game cluster"* ]]
+    [[ "$output" == *"3) Replace the server world with an in-game world"* ]]
+}
+
+@test "rerun choice 2 runs config with the chosen source" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    step5 "2"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_DIR/sync.log")" = "config --source $GAME" ]
+}
+
+@test "rerun choice 3 runs config then save" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync
+    step5 "3"
+    [ "$status" -eq 0 ]
+    [ "$(sed -n 1p "$TEST_DIR/sync.log")" = "config --source $GAME" ]
+    [ "$(sed -n 2p "$TEST_DIR/sync.log")" = "save --source $GAME" ]
+    [ "$(wc -l < "$TEST_DIR/sync.log")" -eq 2 ]
+}
+
+@test "rerun treats an aborted sync as keep" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync 3
+    step5 "2"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Kept the current server cluster"* ]]
+}
+
+@test "rerun reports settings kept when save is aborted" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync 0 3
+    step5 "3"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Settings updated, world kept"* ]]
+}
+
+@test "rerun fails when sync says something is running" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync 2
+    step5 "2"
+    [ "$status" -eq 1 ]
+}
+
+@test "rerun does not run save when config fails" {
+    make_dedi; make_game_cluster "$GAME"; stub_sync 1
+    step5 "3"
+    [ "$status" -eq 1 ]
+    [ "$(wc -l < "$TEST_DIR/sync.log")" -eq 1 ]
+}
+
+@test "rerun choice 2 without in-game clusters keeps the cluster" {
+    make_dedi; stub_sync
+    sum="$(tree_sum "$DEDI_SERVER_DIR")"
+    step5 "2"
+    [ "$status" -eq 0 ]
+    [ ! -e "$TEST_DIR/sync.log" ]
+    [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$sum" ]
+}
+
+@test "rerun passes the cluster settings to sync" {
+    make_dedi; make_game_cluster "$GAME"
+    cat > "$repo/scripts/sync-cluster.sh" <<'EOF'
+#!/bin/bash
+echo "$CLUSTER_NAME|$SERVER_DIR|$KLEI_DIR" >> "$TEST_DIR/sync.log"
+EOF
+    step5 "2"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_DIR/sync.log")" = "$CLUSTER_NAME|$SERVER_DIR|$KLEI_DIR" ]
+}

@@ -303,16 +303,32 @@ step_setup_directories() {
 }
 
 # Step 5: Cluster Discovery and Migration
-# Scans for existing clusters and migrates the selected one to MyDediServer
-# Returns: 0 if cluster migrated successfully, 1 if no clusters found or migration fails
+# First run: copies the selected in-game cluster to $DEDI_SERVER_DIR.
+# Rerun (the server cluster already has cluster.ini): keeps it unless the
+# user picks an update, which goes through scripts/sync-cluster.sh.
+# Returns: 0 on success or when the cluster is kept, 1 on failure
 step_migrate_cluster() {
     print_step 5 "Selecting and Migrating Cluster"
-    
-    print_info "Scanning for existing clusters..."
-    
+
+    local rc=0
+    if [[ -f "$DEDI_SERVER_DIR/cluster.ini" ]]; then
+        _migrate_existing_cluster || rc=$?
+    else
+        _migrate_first_cluster || rc=$?
+    fi
+    return "$rc"
+}
+
+# Usage: _select_game_cluster
+# Lists the in-game clusters and lets the user pick one. Sets
+# SELECTED_CLUSTER (path) and SELECTED_CLUSTER_LABEL. Returns 1, after
+# printing how to create one, when there is no in-game cluster.
+_select_game_cluster() {
     local clusters=()
     local cluster_paths=()
     local cluster_dir
+
+    print_info "Scanning for existing clusters..."
 
     # In-game clusters: $KLEI_DIR/<Steam user ID>/Cluster_N with cluster.ini,
     # Master/ and Caves/ (created by the game client when you create worlds)
@@ -321,8 +337,7 @@ step_migrate_cluster() {
         cluster_paths+=("$cluster_dir")
         clusters+=("$(basename "$cluster_dir") (User: $(basename "$(dirname "$cluster_dir")"))")
     done < <(find_game_clusters)
-    
-    # Check if any valid clusters were found
+
     if [[ ${#clusters[@]} -eq 0 ]]; then
         print_error "No valid clusters found!"
         echo
@@ -334,20 +349,111 @@ step_migrate_cluster() {
         print_info "  5. Run this wizard again"
         return 1
     fi
-    
-    # Display found clusters
+
     print_success "Found ${#clusters[@]} cluster(s)"
     echo
     print_info "Select a cluster to migrate:"
     echo
-    
+
     # Use arrow key selection menu
-    select_option "${clusters[@]}"
-    local selected=$?
-    local source_cluster="${cluster_paths[$selected]}"
-    
+    local selected=0
+    select_option "${clusters[@]}" || selected=$?
+    SELECTED_CLUSTER="${cluster_paths[$selected]}"
+    SELECTED_CLUSTER_LABEL="${clusters[$selected]}"
+    return 0
+}
+
+# Usage: _run_sync config|save <source_cluster_dir>
+# Runs scripts/sync-cluster.sh with the wizard's paths; returns its exit code.
+_run_sync() {
+    local rc=0
+    CLUSTER_NAME="$CLUSTER_NAME" SERVER_DIR="$SERVER_DIR" KLEI_DIR="$KLEI_DIR" \
+        bash "$SCRIPT_DIR/scripts/sync-cluster.sh" "$1" --source "$2" || rc=$?
+    return "$rc"
+}
+
+# Rerun on an existing server cluster: keep it (default), update settings
+# and mods (sync config), or also replace the world (sync config + save).
+# Without typed input the cluster is kept.
+_migrate_existing_cluster() {
+    local newest when choice="" rc=0 source_cluster
+
+    newest="$(newest_snapshot_mtime "$DEDI_SERVER_DIR")"
+    if [[ -n "$newest" && "$newest" != "0" ]]; then
+        when="$(date -d "@$newest" '+%F %T')"
+    else
+        when="none"
+    fi
+
+    print_info "Server cluster already set up: $DEDI_SERVER_DIR"
+    print_info "Newest world snapshot: $when"
+    echo "  1) Keep the current server cluster (default)"
+    echo "  2) Update settings and mods from an in-game cluster"
+    echo "  3) Replace the server world with an in-game world"
+    read -rp "Enter choice [1-3]: " choice || true
+
+    case "$choice" in
+        2|3) ;;
+        *)
+            print_success "Keeping the current server cluster"
+            return 0
+            ;;
+    esac
+
+    if ! _select_game_cluster; then
+        print_info "Keeping the current server cluster"
+        return 0
+    fi
+    source_cluster="$SELECTED_CLUSTER"
+
+    _run_sync config "$source_cluster" || rc=$?
+    case "$rc" in
+        0) ;;
+        3)
+            print_info "Kept the current server cluster"
+            return 0
+            ;;
+        2)
+            print_error "Stop the server and close the in-game world, then run the wizard again"
+            return 1
+            ;;
+        *)
+            print_error "Cluster settings sync failed (exit $rc)"
+            return 1
+            ;;
+    esac
+
+    if [[ "$choice" != "3" ]]; then
+        return 0
+    fi
+
+    _run_sync save "$source_cluster" || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        3)
+            print_info "Settings updated, world kept"
+            return 0
+            ;;
+        2)
+            print_error "Stop the server and close the in-game world, then run the wizard again"
+            return 1
+            ;;
+        *)
+            print_error "World sync failed (exit $rc)"
+            return 1
+            ;;
+    esac
+}
+
+# First run: copy the selected in-game cluster to $DEDI_SERVER_DIR.
+_migrate_first_cluster() {
+    if ! _select_game_cluster; then
+        return 1
+    fi
+    local source_cluster="$SELECTED_CLUSTER"
+
     echo
-    print_info "Migrating ${clusters[$selected]}..."
+    print_info "Migrating $SELECTED_CLUSTER_LABEL..."
     print_info "Source: $source_cluster"
     print_info "Destination: $DEDI_SERVER_DIR"
     
