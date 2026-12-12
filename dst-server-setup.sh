@@ -234,7 +234,13 @@ step_install_dst_server() {
     if [[ -f "$server_exe" ]]; then
         print_warning "DST server already installed at $SERVER_DIR"
         if confirm "Update existing installation?"; then
-            print_info "Updating DST server..."
+            # The manager's update refuses while the server runs and keeps
+            # the mod setup files that an update resets.
+            print_info "Updating DST server with dst-server-manager.sh update..."
+            local rc=0
+            CLUSTER_NAME="$CLUSTER_NAME" SERVER_DIR="$SERVER_DIR" KLEI_DIR="$KLEI_DIR" \
+                bash "$SCRIPT_DIR/dst-server-manager.sh" update || rc=$?
+            return "$rc"
         else
             print_info "Skipping installation"
             return 0

@@ -189,6 +189,10 @@ MOCK_SCRIPT
     create_mock_steamcmd true
     export PATH="$TEST_DIR:$PATH"
     
+    # The update runs through the manager, which refuses while a server of
+    # the cluster runs; use a cluster name no real server has.
+    export CLUSTER_NAME="TestCluster$$"
+
     # Simulate user choosing to update (answer 'y' to confirm prompt)
     # We need to pipe 'y' into the function
     run sh -c "echo 'y' | bash -c 'source ./dst-server-setup.sh 2>/dev/null; step_install_dst_server'"

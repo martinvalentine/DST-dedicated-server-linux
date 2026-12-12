@@ -531,6 +531,39 @@ echo stock > "$2/mods/dedicated_server_mods_setup.lua"'
   [ "$(cat "$TEST_DIR/manager.log")" = "start-bg" ]
 }
 
+# Usage: wizard_repo <manager stub body>
+# Copy the wizard into $TEST_DIR/repo next to a stub manager.
+wizard_repo() {
+  repo="$TEST_DIR/repo"; mkdir -p "$repo"
+  cp -r ./dst-server-setup.sh ./lib ./scripts "$repo/"
+  printf '#!/bin/bash\n%s\n' "$1" > "$repo/dst-server-manager.sh"
+}
+
+@test "wizard step 3 updates an installed server through the manager" {
+  wizard_repo 'echo "$* cluster=$CLUSTER_NAME server=$SERVER_DIR" >> "$TEST_DIR/manager.log"'
+  run bash -c 'source "$1"; step_install_dst_server' _ "$repo/dst-server-setup.sh" < /dev/null
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_DIR/manager.log")" = "update cluster=$CLUSTER_NAME server=$SERVER_DIR" ]
+  [[ "$output" != *"unexpected steamcmd call"* ]]
+}
+
+@test "wizard step 3 returns the manager's update failure" {
+  wizard_repo 'echo "$*" >> "$TEST_DIR/manager.log"; exit 1'
+  run bash -c 'source "$1"; step_install_dst_server' _ "$repo/dst-server-setup.sh" < /dev/null
+  [ "$status" -eq 1 ]
+  [ "$(cat "$TEST_DIR/manager.log")" = "update" ]
+}
+
+@test "wizard step 3 installs a new server without the manager" {
+  wizard_repo 'echo "$*" >> "$TEST_DIR/manager.log"'
+  rm "$SERVER_DIR/bin64/$SERVER_EXE_NAME"
+  stub_cmd steamcmd 'echo "$*" >> "$TEST_DIR/steamcmd.log"; : > "$2/bin64/dontstarve_dedicated_server_nullrenderer_x64"'
+  run bash -c 'source "$1"; step_install_dst_server' _ "$repo/dst-server-setup.sh" < /dev/null
+  [ "$status" -eq 0 ]
+  grep -q -F "+app_update 343050" "$TEST_DIR/steamcmd.log"
+  [ ! -e "$TEST_DIR/manager.log" ]
+}
+
 # Usage: sync_recorder_repo
 # Copy the manager into $TEST_DIR/repo with a sync-cluster.sh that only
 # records its arguments.
