@@ -32,111 +32,132 @@ not_available_yet() {
     return 1
 }
 
-# Function to start server in separate terminals
-start_server_terminals() {
-    print_info "Detecting terminal emulator..."
+# Usage: _dst_sq <string>
+# Print <string> single-quoted for a shell command line.
+_dst_sq() {
+    local quote="'" escaped="'\\''"
+    printf "'%s'" "${1//$quote/$escaped}"
+    return 0
+}
 
-    local term_cmd=""
-    if command -v kitty &>/dev/null; then
-        term_cmd="kitty"
-    elif command -v gnome-terminal &>/dev/null; then
-        term_cmd="gnome-terminal"
-    elif command -v konsole &>/dev/null; then
-        term_cmd="konsole"
-    elif command -v xfce4-terminal &>/dev/null; then
-        term_cmd="xfce4-terminal"
-    elif command -v xterm &>/dev/null; then
-        term_cmd="xterm"
-    else
-        print_error "No supported terminal emulator found!"
-        echo "Please install: kitty, gnome-terminal, konsole, xfce4-terminal, or xterm"
+# Usage: _shard_command <shard>
+# Print the shell command line that runs one shard from $SERVER_DIR/bin64.
+_shard_command() {
+    printf './%s -cluster %s -shard %s' "$SERVER_EXE_NAME" \
+        "$(_dst_sq "$CLUSTER_NAME")" "$(_dst_sq "$1")"
+    return 0
+}
+
+# Checks that must pass before any start mode launches a shard.
+preflight_start() {
+    if is_server_running; then
+        print_error "Server is already running (cluster $CLUSTER_NAME)"
+        print_info "Stop it first, or check it with the status verb."
+        return 1
+    fi
+    if [[ ! -f "$SERVER_DIR/bin64/$SERVER_EXE_NAME" ]]; then
+        print_error "Server executable not found: $SERVER_DIR/bin64/$SERVER_EXE_NAME"
+        print_info "Run dst-server-setup.sh to install the server."
+        return 1
+    fi
+    if ! ensure_steamclient; then
+        print_error "Failed to refresh steamclient.so; not starting the server"
+        return 1
+    fi
+    return 0
+}
+
+# Usage: launch_in_terminal <term> <title> <shard>
+# Open one shard in a new window of a supported terminal emulator. Every
+# path in the bash -c string is single-quoted.
+launch_in_terminal() {
+    local term="$1" title="$2" shard="$3" cmd
+    cmd="cd $(_dst_sq "$SERVER_DIR/bin64") && $(_shard_command "$shard"); exec bash"
+
+    case "$term" in
+        kitty)
+            kitty --title "$title" bash -c "$cmd" &
+            ;;
+        gnome-terminal)
+            gnome-terminal --title="$title" -- bash -c "$cmd" &
+            ;;
+        konsole)
+            konsole --title "$title" -e bash -c "$cmd" &
+            ;;
+        xfce4-terminal)
+            # -e takes one command line that xfce4-terminal splits itself.
+            xfce4-terminal --title="$title" -e "bash -c $(_dst_sq "$cmd")" &
+            ;;
+        xterm)
+            xterm -title "$title" -e bash -c "$cmd" &
+            ;;
+        *)
+            print_error "Unsupported terminal emulator: $term"
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+# Start both shards, each in its own terminal window.
+start_server_terminals() {
+    local term="" candidate shard
+
+    preflight_start || return 1
+    for candidate in kitty gnome-terminal konsole xfce4-terminal xterm; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            term="$candidate"
+            break
+        fi
+    done
+    if [[ -z "$term" ]]; then
+        print_error "No supported terminal emulator found"
+        print_info "Install one of kitty, gnome-terminal, konsole, xfce4-terminal or xterm,"
+        print_info "for example: sudo pacman -S xterm"
         return 1
     fi
 
-    print_info "Using terminal: $term_cmd"
-
-    # Launch Master in new terminal
-    print_info "Opening Master shard in new terminal..."
-    case "$term_cmd" in
-        kitty)
-            kitty --title="DST Master Shard" bash -c "cd '$SERVER_DIR/bin64' && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master; exec bash" &
-            ;;
-        gnome-terminal)
-            gnome-terminal --title="DST Master Shard" -- bash -c "cd '$SERVER_DIR/bin64' && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master; exec bash" &
-            ;;
-        konsole)
-            konsole --title "DST Master Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master; exec bash" &
-            ;;
-        xfce4-terminal)
-            xfce4-terminal --title="DST Master Shard" -e "bash -c 'cd $SERVER_DIR/bin64 && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master; exec bash'" &
-            ;;
-        xterm)
-            xterm -title "DST Master Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master; exec bash" &
-            ;;
-    esac
-
-    sleep 3
-
-    # Launch Caves in new terminal
-    print_info "Opening Caves shard in new terminal..."
-    case "$term_cmd" in
-        kitty)
-            kitty --title="DST Caves Shard" bash -c "cd '$SERVER_DIR/bin64' && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Caves; exec bash" &
-            ;;
-        gnome-terminal)
-            gnome-terminal --title="DST Caves Shard" -- bash -c "cd '$SERVER_DIR/bin64' && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Caves; exec bash" &
-            ;;
-        konsole)
-            konsole --title "DST Caves Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Caves; exec bash" &
-            ;;
-        xfce4-terminal)
-            xfce4-terminal --title="DST Caves Shard" -e "bash -c 'cd $SERVER_DIR/bin64 && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Caves; exec bash'" &
-            ;;
-        xterm)
-            xterm -title "DST Caves Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Caves; exec bash" &
-            ;;
-    esac
+    print_info "Using terminal: $term"
+    for shard in "${SHARDS[@]}"; do
+        if [[ "$shard" != "${SHARDS[0]}" ]]; then
+            sleep "$SHARD_START_DELAY"
+        fi
+        print_info "Opening the $shard shard in a new window..."
+        launch_in_terminal "$term" "DST $shard Shard" "$shard" || return 1
+    done
 
     echo
-    print_success "Server started in separate terminal windows!"
-    echo
-    print_info "Two new terminal windows have been opened:"
-    echo "  - Master Shard (Overworld)"
-    echo "  - Caves Shard (Underground)"
-    echo
-    print_info "You can see the server output in each window."
-    print_info "Close the terminal windows or press Ctrl+C in them to stop the servers."
+    print_success "Server started in separate terminal windows"
+    print_info "Press Ctrl+C in a window, or use the stop verb, to stop a shard."
+    return 0
 }
 
-# Function to start server in background
+# Start both shards as background processes of this script.
 start_server_background() {
-    cd "$SERVER_DIR/bin64" || {
-        print_error "Failed to change to server directory"
-        return 1
-    }
+    local shard
 
-    print_info "Starting Master shard in background..."
-    ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master &
-    local master_pid=$!
-
-    sleep 3
-
-    print_info "Starting Caves shard in background..."
-    ./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Caves &
-    local caves_pid=$!
-
-    cd - >/dev/null
+    preflight_start || return 1
+    for shard in "${SHARDS[@]}"; do
+        if [[ "$shard" != "${SHARDS[0]}" ]]; then
+            sleep "$SHARD_START_DELAY"
+        fi
+        print_info "Starting the $shard shard in the background..."
+        # Background jobs of a non-interactive shell start with SIGINT and
+        # SIGQUIT ignored; restore them so the shard can be stopped with
+        # SIGINT and saves on the way out.
+        ( trap - INT QUIT; cd "$SERVER_DIR/bin64" \
+            && exec "./$SERVER_EXE_NAME" -cluster "$CLUSTER_NAME" -shard "$shard" ) \
+            >/dev/null 2>&1 &
+    done
 
     echo
-    print_success "Server started in background!"
-    echo
-    print_info "Process Information:"
-    echo "  Master PID: $master_pid"
-    echo "  Caves PID: $caves_pid"
-    echo
-    print_info "Log Files:"
-    echo "  Master: $DEDI_SERVER_DIR/Master/server_log.txt"
-    echo "  Caves: $DEDI_SERVER_DIR/Caves/server_log.txt"
+    print_success "Server started in the background"
+    print_info "Log files:"
+    for shard in "${SHARDS[@]}"; do
+        echo "  $shard: $DEDI_SERVER_DIR/$shard/server_log.txt"
+    done
+    print_info "Stop it with the stop verb or menu option 4."
+    return 0
 }
 
 # Function to stop server
