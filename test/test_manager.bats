@@ -624,18 +624,10 @@ sync_recorder_repo() {
   grep -qx 'master_port = 10999' "$DEDI_SERVER_DIR/cluster.ini"
 }
 
-@test "start-dst-terminals.sh delegates to the manager" {
-    run grep -c 'dst-server-manager.sh" start-terminals' scripts/start-dst-terminals.sh
-    [ "$output" = "1" ]
-    run grep -c kitty scripts/start-dst-terminals.sh
-    [ "$output" = "0" ]
-}
-
-@test "the manager, wizard and quick start work through a symlink" {
+@test "the manager and wizard work through a symlink" {
   mkdir -p "$TEST_DIR/links"
   ln -s "$PWD/dst-server-manager.sh" "$TEST_DIR/links/dst"
   ln -s "$PWD/dst-server-setup.sh" "$TEST_DIR/links/dst-setup"
-  ln -s "$PWD/scripts/start-dst-terminals.sh" "$TEST_DIR/links/dst-terminals"
   run "$TEST_DIR/links/dst" status < /dev/null
   [ "$status" -eq 0 ]
   [[ "$output" == *"Master shard: not running"* ]]
@@ -645,7 +637,7 @@ sync_recorder_repo() {
   # Without the server executable the start stops in its preflight check,
   # so no terminal is opened.
   rm "$SERVER_DIR/bin64/$SERVER_EXE_NAME"
-  run "$TEST_DIR/links/dst-terminals" < /dev/null
+  run "$TEST_DIR/links/dst" start-terminals < /dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"Server executable not found"* ]]
 }
