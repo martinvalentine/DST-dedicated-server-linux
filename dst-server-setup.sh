@@ -445,30 +445,98 @@ _migrate_existing_cluster() {
     esac
 }
 
+# Usage: _unique_leftover_path
+# Print $DEDI_SERVER_DIR.leftover-YYYYMMDD-HHMMSS, with -2, -3... appended
+# when that name is taken.
+_unique_leftover_path() {
+    local base n=2 path
+    base="$DEDI_SERVER_DIR.leftover-$(date +%Y%m%d-%H%M%S)"
+    path="$base"
+    while [[ -e "$path" || -L "$path" ]]; do
+        path="$base-$n"
+        n=$((n + 1))
+    done
+    printf '%s\n' "$path"
+    return 0
+}
+
 # First run: copy the selected in-game cluster to $DEDI_SERVER_DIR.
+# The copy goes to a temp dir next to it and is moved into place only when
+# complete. Leftovers in $DEDI_SERVER_DIR (no cluster.ini) are renamed
+# aside, never deleted; a failure puts them back.
 _migrate_first_cluster() {
     if ! _select_game_cluster; then
         return 1
     fi
     local source_cluster="$SELECTED_CLUSTER"
+    local found tmp leftover="" shard
 
     echo
     print_info "Migrating $SELECTED_CLUSTER_LABEL..."
     print_info "Source: $source_cluster"
     print_info "Destination: $DEDI_SERVER_DIR"
-    
-    # Copy cluster contents to dedicated server directory
-    # Using cp -r to recursively copy all files and subdirectories
-    if ! cp -r "$source_cluster"/* "$DEDI_SERVER_DIR/"; then
-        print_error "Failed to copy cluster data"
-        print_info "Check permissions and disk space"
+
+    if found="$(game_world_running "$source_cluster")"; then
+        print_error "Close the in-game world first (running: $found)"
         return 1
     fi
-    
+
+    tmp="$KLEI_DIR/.$CLUSTER_NAME.migrate-tmp.$$"
+    if ! mkdir "$tmp"; then
+        print_error "Could not create the temporary directory: $tmp"
+        return 1
+    fi
+
+    if ! cp -a "$source_cluster/." "$tmp/"; then
+        print_error "Failed to copy cluster data"
+        print_info "Check permissions and disk space"
+        _discard_migrate_tmp "$tmp"
+        return 1
+    fi
+    for shard in cluster.ini Master Caves; do
+        if [[ ! -e "$tmp/$shard" ]]; then
+            print_error "The copied cluster is missing $shard"
+            _discard_migrate_tmp "$tmp"
+            return 1
+        fi
+    done
+
+    if [[ -d "$DEDI_SERVER_DIR" ]] && ! rmdir "$DEDI_SERVER_DIR" 2>/dev/null; then
+        leftover="$(_unique_leftover_path)"
+        if ! mv -T "$DEDI_SERVER_DIR" "$leftover"; then
+            print_error "Could not move the existing files aside: $DEDI_SERVER_DIR"
+            _discard_migrate_tmp "$tmp"
+            return 1
+        fi
+        print_warning "Moved existing files aside to: $leftover"
+    fi
+
+    if ! mv -T "$tmp" "$DEDI_SERVER_DIR"; then
+        print_error "Could not move the copied cluster into place"
+        _discard_migrate_tmp "$tmp"
+        if [[ -n "$leftover" ]] && mv -T "$leftover" "$DEDI_SERVER_DIR"; then
+            print_info "Put the existing files back in $DEDI_SERVER_DIR"
+        elif [[ -n "$leftover" ]]; then
+            print_error "The existing files are still in: $leftover"
+        fi
+        return 1
+    fi
+
     echo
     print_success "Cluster migrated successfully!"
     print_info "Configuration files copied to: $DEDI_SERVER_DIR"
-    
+
+    return 0
+}
+
+# Usage: _discard_migrate_tmp <dir>
+# Remove this run's temporary copy; refuses any other path.
+_discard_migrate_tmp() {
+    local dir="$1"
+    if [[ -n "$dir" && "$dir" == "$KLEI_DIR/.$CLUSTER_NAME.migrate-tmp.$$" && -d "$dir" ]]; then
+        chmod -R u+rwX "$dir" 2>/dev/null || true
+        rm -rf -- "$dir"
+    fi
     return 0
 }
 

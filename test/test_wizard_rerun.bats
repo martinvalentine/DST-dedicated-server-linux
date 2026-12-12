@@ -165,3 +165,70 @@ EOF
     [ "$status" -eq 0 ]
     [ "$(cat "$TEST_DIR/sync.log")" = "$CLUSTER_NAME|$SERVER_DIR|$KLEI_DIR" ]
 }
+
+# Usage: start_cluster_decoy <cluster>
+# A process of this user whose argv holds "-cluster <cluster>" as two words.
+start_cluster_decoy() {
+    bash -c 'sleep 30; :' -cluster "$1" "$TEST_DIR" >/dev/null 2>&1 3>&- &
+    echo "$!" >> "$TEST_DIR/pids"
+    return 0
+}
+
+migrate_tmp_left() {
+    compgen -G "$KLEI_DIR/.$CLUSTER_NAME.migrate-tmp.*" || true
+}
+
+@test "first migration copies dot files and the save tree" {
+    make_game_cluster "$GAME"
+    echo "hidden" > "$GAME/.hidden"
+    mkdir -p "$GAME/Master/save/session/x"
+    echo "snap" > "$GAME/Master/save/session/x/0000000003"
+    mkdir -p "$DEDI_SERVER_DIR"
+    step5 ""
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Cluster migrated successfully!"* ]]
+    [ "$(cat "$DEDI_SERVER_DIR/.hidden")" = "hidden" ]
+    [ "$(cat "$DEDI_SERVER_DIR/Master/save/session/x/0000000003")" = "snap" ]
+    [ -z "$(migrate_tmp_left)" ]
+    [ -z "$(compgen -G "$DEDI_SERVER_DIR.leftover-*" || true)" ]
+}
+
+@test "first migration moves leftovers aside" {
+    make_game_cluster "$GAME"
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "stray" > "$DEDI_SERVER_DIR/stray.txt"
+    step5 ""
+    [ "$status" -eq 0 ]
+    leftover="$(compgen -G "$DEDI_SERVER_DIR.leftover-*")"
+    [ "$(cat "$leftover/stray.txt")" = "stray" ]
+    [[ "$output" == *"$leftover"* ]]
+    [ -f "$DEDI_SERVER_DIR/cluster.ini" ]
+    [ ! -e "$DEDI_SERVER_DIR/stray.txt" ]
+}
+
+@test "first migration refuses while the in-game world runs" {
+    make_game_cluster "$GAME"
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "stray" > "$DEDI_SERVER_DIR/stray.txt"
+    sum="$(tree_sum "$DEDI_SERVER_DIR")"
+    start_cluster_decoy "$GAME_NAME"
+    step5 ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Close the in-game world first"* ]]
+    [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$sum" ]
+    [ -z "$(migrate_tmp_left)" ]
+}
+
+@test "first migration cleans up after a failed copy" {
+    make_game_cluster "$GAME"
+    echo "secret" > "$GAME/Master/unreadable.lua"
+    chmod 000 "$GAME/Master/unreadable.lua"
+    mkdir -p "$DEDI_SERVER_DIR"
+    echo "stray" > "$DEDI_SERVER_DIR/stray.txt"
+    step5 ""
+    [ "$status" -eq 1 ]
+    [ -z "$(migrate_tmp_left)" ]
+    [ "$(cat "$DEDI_SERVER_DIR/stray.txt")" = "stray" ]
+    [ ! -f "$DEDI_SERVER_DIR/cluster.ini" ]
+    [ -z "$(compgen -G "$DEDI_SERVER_DIR.leftover-*" || true)" ]
+}
