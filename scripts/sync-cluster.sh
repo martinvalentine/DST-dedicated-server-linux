@@ -216,6 +216,23 @@ preflight() {
     return 0
 }
 
+# Exit 2 if the server or the in-game world runs now. Called after the
+# last prompt, right before the backup: either may have been started while
+# the user was answering.
+recheck_stopped() {
+    local found
+    if is_server_running; then
+        print_error "The server is running (cluster $CLUSTER_NAME); nothing changed"
+        print_info "Stop it first, for example with: dst-server-manager.sh stop"
+        exit "$EXIT_RUNNING"
+    fi
+    if found="$(game_world_running "$SRC_DIR")"; then
+        print_error "Close the in-game world first (process ${found%% *}: ${found#* }); nothing changed"
+        exit "$EXIT_RUNNING"
+    fi
+    return 0
+}
+
 # Back up the server cluster and remember the backup path for fail.
 make_backup() {
     local path
@@ -243,6 +260,7 @@ sync_config() {
     local tmp="$DEDI_SERVER_DIR/cluster.ini.tmp.$$" shard file
     local -a old_ids=() new_ids=() added=() removed=()
 
+    recheck_stopped
     make_backup
 
     if ! merge_cluster_ini "$SRC_DIR/cluster.ini" "$DEDI_SERVER_DIR/cluster.ini" > "$tmp"; then
@@ -372,6 +390,7 @@ sync_save() {
         exit "$EXIT_ABORTED"
     fi
 
+    recheck_stopped
     make_backup
 
     for shard in "${SHARDS[@]}"; do

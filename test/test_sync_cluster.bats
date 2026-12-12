@@ -451,3 +451,53 @@ start_cluster_decoy() {
   [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
   [[ "$output" == *"cp -a"* ]]
 }
+
+# Usage: answer_after <prompt> <answer> <command...>
+# Wait until <prompt> shows in $TEST_DIR/out, run <command>, then print
+# <answer>: <command> runs while the script waits at that prompt.
+answer_after() {
+    local prompt="$1" answer="$2" i
+    shift 2
+    for i in {1..100}; do
+        if grep -q -F -- "$prompt" "$TEST_DIR/out" 2>/dev/null; then
+            "$@"
+            echo "$answer"
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+
+@test "save re-checks the server after the confirmation" {
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  rc=0
+  bash "$SYNC" save --source "$SRC" > "$TEST_DIR/out" 2>&1 \
+    < <(answer_after "Type yes to continue" yes start_fake_server Master) || rc=$?
+  [ "$rc" -eq 2 ]
+  grep -q "The server is running" "$TEST_DIR/out"
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  [ -z "$(backups)" ]
+}
+
+@test "save re-checks the in-game world after the confirmation" {
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  rc=0
+  bash "$SYNC" save --source "$SRC" > "$TEST_DIR/out" 2>&1 \
+    < <(answer_after "Type yes to continue" yes start_cluster_decoy "$SRC_NAME") || rc=$?
+  [ "$rc" -eq 2 ]
+  grep -q "Close the in-game world first" "$TEST_DIR/out"
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  [ -z "$(backups)" ]
+}
+
+@test "config re-checks the server after the cluster choice" {
+  dst_sum="$(tree_sum "$DEDI_SERVER_DIR")"
+  rc=0
+  bash "$SYNC" config > "$TEST_DIR/out" 2>&1 \
+    < <(answer_after "Use this cluster?" y start_fake_server Master) || rc=$?
+  [ "$rc" -eq 2 ]
+  grep -q "The server is running" "$TEST_DIR/out"
+  [ "$(tree_sum "$DEDI_SERVER_DIR")" = "$dst_sum" ]
+  [ -z "$(backups)" ]
+}
