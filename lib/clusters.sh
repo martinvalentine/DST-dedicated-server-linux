@@ -1,7 +1,8 @@
 #!/bin/bash
 # lib/clusters.sh - in-game cluster discovery, cluster.ini merge, backup of
-# the dedicated server cluster, snapshot time and Caves shard id. Meant to be
-# sourced. Plain variables only (no readonly), no traps, safe under set -e.
+# the dedicated server cluster, snapshot time, Caves shard id and detection
+# of a running in-game world. Meant to be sourced. Plain variables only (no
+# readonly), no traps, safe under set -e.
 # Nothing here deletes or overwrites user data.
 
 if [[ -n "${_DST_CLUSTERS_LOADED:-}" ]]; then

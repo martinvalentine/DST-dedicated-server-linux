@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # Tests for lib/clusters.sh: in-game cluster discovery, cluster.ini merge,
-# dedicated cluster backup, snapshot time and Caves shard id.
+# dedicated cluster backup, snapshot time, Caves shard id and in-game world
+# detection.
 
 bats_require_minimum_version 1.5.0
 
