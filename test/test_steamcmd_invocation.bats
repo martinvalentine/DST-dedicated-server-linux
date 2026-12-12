@@ -233,3 +233,20 @@ MOCK_SCRIPT
     # Error message should indicate executable not found
     [[ "$output" == *"executable not found"* ]]
 }
+
+# After an install the server's steamclient.so is replaced with the SteamCMD copy
+@test "step 3 refreshes steamclient.so from SteamCMD after install" {
+    create_mock_steamcmd true
+    export PATH="$TEST_DIR:$PATH"
+
+    export STEAMCMD_DIR="$TEST_DIR/steamcmd-dir"
+    mkdir -p "$STEAMCMD_DIR/linux64"
+    echo "steamcmd-lib" > "$STEAMCMD_DIR/linux64/steamclient.so"
+    mkdir -p "$HOME/steamapps/DST/bin64/lib64"
+    echo "bundled-lib" > "$HOME/steamapps/DST/bin64/lib64/steamclient.so"
+
+    run step_install_dst_server
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOME/steamapps/DST/bin64/lib64/steamclient.so")" = "steamcmd-lib" ]
+}

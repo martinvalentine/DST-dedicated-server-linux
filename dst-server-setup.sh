@@ -245,15 +245,8 @@ step_install_dst_server() {
     print_info "Installing DST Dedicated Server (App ID: $DST_APP_ID)..."
     print_info "This may take several minutes depending on your connection..."
     
-    # Run SteamCMD with required parameters
-    # +force_install_dir: Set installation directory
-    # +login anonymous: Login as anonymous user
-    # +app_update: Download/update the app (343050 = DST Dedicated Server)
-    # +quit: Exit SteamCMD after completion
-    if ! steamcmd +force_install_dir "$SERVER_DIR" \
-                  +login anonymous \
-                  +app_update "$DST_APP_ID" \
-                  +quit; then
+    # Run SteamCMD: anonymous login, app_update into $SERVER_DIR, quit
+    if ! run_app_update; then
         print_error "SteamCMD failed to install DST server"
         return 1
     fi
@@ -261,6 +254,9 @@ step_install_dst_server() {
     # Verify server executable exists after installation
     if [[ -f "$server_exe" ]]; then
         print_success "DST server installed at $SERVER_DIR"
+        # An install or update restores the bundled steamclient.so, which
+        # can break Workshop mod downloads; put the SteamCMD copy back
+        ensure_steamclient || return 1
         return 0
     else
         print_error "DST server installation failed - executable not found"
