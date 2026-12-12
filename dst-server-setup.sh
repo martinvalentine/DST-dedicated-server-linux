@@ -834,10 +834,6 @@ handle_interrupt() {
     exit $EXIT_INTERRUPTED
 }
 
-# Set up traps for cleanup and interruption
-trap cleanup EXIT
-trap handle_interrupt INT TERM
-
 # ============================================================================
 # Main Execution Flow
 # ============================================================================
@@ -846,6 +842,11 @@ trap handle_interrupt INT TERM
 # Executes all 8 steps sequentially and handles failures appropriately
 # Returns: Appropriate exit code based on success or failure point
 main() {
+    # Set up traps for cleanup and interruption here rather than at load
+    # time, so sourcing the script (as the tests do) leaves traps alone
+    trap cleanup EXIT
+    trap handle_interrupt INT TERM
+
     # Clear screen for clean display
     clear
     

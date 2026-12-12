@@ -357,3 +357,11 @@ create_modoverrides() {
     [ -f "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua" ]
     [ "$(grep -c 'ServerModSetup' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua")" -eq 2 ]
 }
+
+# Sourcing must not replace the caller's traps (bats relies on its own EXIT trap)
+@test "sourcing the wizard installs no EXIT trap" {
+    run bash -c 'source ./dst-server-setup.sh; trap -p EXIT INT TERM'
+
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
