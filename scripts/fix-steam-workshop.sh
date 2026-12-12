@@ -13,6 +13,7 @@ set -e
 readonly SERVER_DIR="$HOME/steamapps/DST"
 readonly STEAM_CONTENT_DIR="$SERVER_DIR/steamapps"
 readonly WORKSHOP_DIR="$STEAM_CONTENT_DIR/workshop"
+readonly STEAMCMD_DIR="$HOME/.steam/steamcmd"
 readonly DST_APP_ID="343050"
 readonly DST_WORKSHOP_ID="322330"  # Workshop uses the game's app ID, not server
 
@@ -45,6 +46,29 @@ if [[ ! -d "$SERVER_DIR" ]]; then
 fi
 
 print_info "Creating Steam Workshop directory structure..."
+
+# The server bundles an outdated/broken Steam client library on some Linux
+# installs. SteamCMD ships the current client libraries used by the Workshop
+# API, so refresh the copies beside both server executables.
+for mapping in \
+    "$STEAMCMD_DIR/linux64/steamclient.so:$SERVER_DIR/bin64/lib64/steamclient.so" \
+    "$STEAMCMD_DIR/linux32/steamclient.so:$SERVER_DIR/bin/lib32/steamclient.so"; do
+    source_file=${mapping%%:*}
+    target_file=${mapping#*:}
+    if [[ ! -f "$source_file" ]]; then
+        print_error "SteamCMD library not found: $source_file"
+        exit 1
+    fi
+    if [[ ! -d "$(dirname "$target_file")" ]]; then
+        print_error "DST library directory not found: $(dirname "$target_file")"
+        exit 1
+    fi
+    if ! cp -f "$source_file" "$target_file"; then
+        print_error "Failed to update: $target_file"
+        exit 1
+    fi
+    print_success "Updated Steam client library: $target_file"
+done
 
 # Create the steamapps directory structure
 # The DST server expects these directories to exist for Workshop downloads
