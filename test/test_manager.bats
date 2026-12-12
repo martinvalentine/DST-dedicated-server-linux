@@ -496,3 +496,10 @@ sync_recorder_repo() {
   grep -qx 'cluster_name = From Game' "$DEDI_SERVER_DIR/cluster.ini"
   grep -qx 'master_port = 10999' "$DEDI_SERVER_DIR/cluster.ini"
 }
+
+@test "start-dst-terminals.sh delegates to the manager" {
+    run grep -c 'dst-server-manager.sh" start-terminals' scripts/start-dst-terminals.sh
+    [ "$output" = "1" ]
+    run grep -c kitty scripts/start-dst-terminals.sh
+    [ "$output" = "0" ]
+}
