@@ -450,3 +450,16 @@ EOF
     [[ "$output" != *"Previous settings are in: $DEDI_SERVER_DIR.backup-20260101-000000-2"* ]]
     [[ "$output" != *"The backup printed above"* ]]
 }
+
+@test "first migration through a symlink keeps the link usable when the final move fails" {
+    make_game_cluster "$GAME"
+    mkdir -p "$TEST_DIR/disk2/MyDedi"
+    rmdir "$DEDI_SERVER_DIR" 2>/dev/null || true
+    ln -s "$TEST_DIR/disk2/MyDedi" "$DEDI_SERVER_DIR"
+    real_mv="$(command -v mv)"
+    stub_cmd mv "for a in \"\$@\"; do case \"\$a\" in *migrate-tmp*) exit 1 ;; esac; done; exec '$real_mv' \"\$@\""
+    step5 ""
+    [ "$status" -eq 1 ]
+    [ -L "$DEDI_SERVER_DIR" ]
+    [ -d "$TEST_DIR/disk2/MyDedi" ]
+}

@@ -571,7 +571,10 @@ _migrate_first_cluster() {
         fi
     done
 
-    if [[ -d "$dest" ]] && ! rmdir -- "$dest" 2>/dev/null; then
+    local removed_empty=0
+    if [[ -d "$dest" ]] && rmdir -- "$dest" 2>/dev/null; then
+        removed_empty=1
+    elif [[ -d "$dest" ]]; then
         leftover="$(_unique_leftover_path "$dest")"
         if ! mv -T -- "$dest" "$leftover"; then
             print_error "Could not move the existing files aside: $dest"
@@ -588,6 +591,9 @@ _migrate_first_cluster() {
             print_info "Put the existing files back in $dest"
         elif [[ -n "$leftover" ]]; then
             print_error "The existing files are still in: $leftover"
+        elif (( removed_empty )); then
+            # Keep a symlinked folder pointing at a directory
+            mkdir -- "$dest" || true
         fi
         return 1
     fi
