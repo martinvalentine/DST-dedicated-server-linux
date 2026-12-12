@@ -8,58 +8,22 @@ set -e
 # Configuration Variables
 # ============================================================================
 
-readonly DST_APP_ID="343050"
 readonly STEAMCMD_AUR="https://aur.archlinux.org/steamcmd.git"
 readonly KLEI_TOKEN_URL="https://accounts.klei.com/account/game/servers?game=DontStarveTogether"
+readonly SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
-# Paths (using $HOME for portability)
-readonly SERVER_DIR="$HOME/steamapps/DST"
-readonly KLEI_DIR="$HOME/.klei/DoNotStarveTogether"
-readonly DEDI_SERVER_DIR="$KLEI_DIR/MyDediServer"
-readonly SERVER_MODS_DIR="$SERVER_DIR/mods"
+# Shared paths (SERVER_DIR, KLEI_DIR, DEDI_SERVER_DIR, SERVER_MODS_DIR,
+# DST_APP_ID), colors, print_* helpers, mod and cluster helpers
+source "$SCRIPT_DIR/lib/common.sh"
+source "$SCRIPT_DIR/lib/mods.sh"
+source "$SCRIPT_DIR/lib/clusters.sh"
 
 # Total number of steps in the wizard
 readonly TOTAL_STEPS=8
 
 # ============================================================================
-# ANSI Color Codes
+# Output Functions
 # ============================================================================
-
-readonly RED='\033[0;31m'
-readonly GREEN='\033[0;32m'
-readonly YELLOW='\033[1;33m'
-readonly BLUE='\033[0;34m'
-readonly CYAN='\033[0;36m'
-readonly NC='\033[0m' # No Color
-readonly BOLD='\033[1m'
-
-# ============================================================================
-# Color Output Functions
-# ============================================================================
-
-# Print success message with green checkmark
-# Usage: print_success "message"
-print_success() {
-    echo -e "${GREEN}✓${NC} $1"
-}
-
-# Print error message with red X
-# Usage: print_error "message"
-print_error() {
-    echo -e "${RED}✗${NC} $1"
-}
-
-# Print warning message with yellow exclamation
-# Usage: print_warning "message"
-print_warning() {
-    echo -e "${YELLOW}!${NC} $1"
-}
-
-# Print info message with blue arrow
-# Usage: print_info "message"
-print_info() {
-    echo -e "${BLUE}→${NC} $1"
-}
 
 # Print step header with step number and total (e.g., "[1/8] Step Title")
 # Usage: print_step <step_number> "Step Title"
@@ -190,7 +154,12 @@ step_check_dependencies() {
             missing+=("$dep")
         fi
     done
-    
+
+    # tmux is optional: only headless mode needs it, so it never fails the step
+    if ! pacman -Qi tmux &>/dev/null; then
+        print_warning "tmux is not installed (needed for headless mode): sudo pacman -S tmux"
+    fi
+
     # Report results
     if [[ ${#missing[@]} -gt 0 ]]; then
         echo
@@ -265,7 +234,13 @@ step_install_dst_server() {
     if [[ -f "$server_exe" ]]; then
         print_warning "DST server already installed at $SERVER_DIR"
         if confirm "Update existing installation?"; then
-            print_info "Updating DST server..."
+            # The manager's update refuses while the server runs and keeps
+            # the mod setup files that an update resets.
+            print_info "Updating DST server with dst-server-manager.sh update..."
+            local rc=0
+            CLUSTER_NAME="$CLUSTER_NAME" SERVER_DIR="$SERVER_DIR" KLEI_DIR="$KLEI_DIR" \
+                bash "$SCRIPT_DIR/dst-server-manager.sh" update || rc=$?
+            return "$rc"
         else
             print_info "Skipping installation"
             return 0
@@ -276,15 +251,8 @@ step_install_dst_server() {
     print_info "Installing DST Dedicated Server (App ID: $DST_APP_ID)..."
     print_info "This may take several minutes depending on your connection..."
     
-    # Run SteamCMD with required parameters
-    # +force_install_dir: Set installation directory
-    # +login anonymous: Login as anonymous user
-    # +app_update: Download/update the app (343050 = DST Dedicated Server)
-    # +quit: Exit SteamCMD after completion
-    if ! steamcmd +force_install_dir "$SERVER_DIR" \
-                  +login anonymous \
-                  +app_update "$DST_APP_ID" \
-                  +quit; then
+    # Run SteamCMD: anonymous login, app_update into $SERVER_DIR, quit
+    if ! run_app_update; then
         print_error "SteamCMD failed to install DST server"
         return 1
     fi
@@ -292,6 +260,9 @@ step_install_dst_server() {
     # Verify server executable exists after installation
     if [[ -f "$server_exe" ]]; then
         print_success "DST server installed at $SERVER_DIR"
+        # An install or update restores the bundled steamclient.so, which
+        # can break Workshop mod downloads; put the SteamCMD copy back
+        ensure_steamclient || return 1
         return 0
     else
         print_error "DST server installation failed - executable not found"
@@ -332,48 +303,219 @@ step_setup_directories() {
 }
 
 # Step 5: Cluster Discovery and Migration
-# Scans for existing clusters and migrates the selected one to MyDediServer
-# Returns: 0 if cluster migrated successfully, 1 if no clusters found or migration fails
+# First run: copies the selected in-game cluster to $DEDI_SERVER_DIR.
+# Rerun (the server cluster already has cluster.ini): keeps it unless the
+# user picks an update, which goes through scripts/sync-cluster.sh.
+# Returns: 0 on success or when the cluster is kept, 1 on failure
 step_migrate_cluster() {
     print_step 5 "Selecting and Migrating Cluster"
-    
-    print_info "Scanning for existing clusters..."
-    
+
+    local rc=0
+    if [[ -f "$DEDI_SERVER_DIR/cluster.ini" ]]; then
+        _migrate_existing_cluster || rc=$?
+    else
+        _migrate_first_cluster || rc=$?
+    fi
+    return "$rc"
+}
+
+# Usage: _select_game_cluster <prompt>
+# Lists the in-game clusters and lets the user pick one under <prompt>.
+# Sets SELECTED_CLUSTER (path) and SELECTED_CLUSTER_LABEL. Returns 1,
+# printing nothing, when there is no in-game cluster.
+_select_game_cluster() {
     local clusters=()
     local cluster_paths=()
-    
-    # Find Steam User ID directories (numeric directories only)
-    # These are created by the game client when you create worlds
-    for user_dir in "$KLEI_DIR"/[0-9]*; do
-        # Skip if not a directory
-        [[ -d "$user_dir" ]] || continue
-        
-        # Find Cluster_N directories within each user directory
-        # Pattern: Cluster_[0-9]+ (e.g., Cluster_1, Cluster_2, etc.)
-        for cluster_dir in "$user_dir"/Cluster_[0-9]*; do
-            # Skip if not a directory
-            [[ -d "$cluster_dir" ]] || continue
-            
-            # Validate cluster structure - must contain:
-            # - cluster.ini (main configuration)
-            # - Master/ (overworld shard)
-            # - Caves/ (underground shard)
-            if [[ -f "$cluster_dir/cluster.ini" ]] && \
-               [[ -d "$cluster_dir/Master" ]] && \
-               [[ -d "$cluster_dir/Caves" ]]; then
-                # Extract cluster name and user ID for display
-                local cluster_name=$(basename "$cluster_dir")
-                local user_id=$(basename "$user_dir")
-                
-                # Add to selection list
-                clusters+=("$cluster_name (User: $user_id)")
-                cluster_paths+=("$cluster_dir")
+    local cluster_dir
+
+    print_info "Scanning for existing clusters..."
+
+    # In-game clusters: $KLEI_DIR/<Steam user ID>/Cluster_N with cluster.ini,
+    # Master/ and Caves/ (created by the game client when you create worlds)
+    while IFS= read -r cluster_dir; do
+        [[ -n "$cluster_dir" ]] || continue
+        cluster_paths+=("$cluster_dir")
+        clusters+=("$(basename "$cluster_dir") (User: $(basename "$(dirname "$cluster_dir")"))")
+    done < <(find_game_clusters)
+
+    if [[ ${#clusters[@]} -eq 0 ]]; then
+        return 1
+    fi
+
+    print_success "Found ${#clusters[@]} cluster(s)"
+    echo
+    print_info "$1"
+    echo
+
+    # Use arrow key selection menu
+    local selected=0
+    select_option "${clusters[@]}" || selected=$?
+    SELECTED_CLUSTER="${cluster_paths[$selected]}"
+    SELECTED_CLUSTER_LABEL="${clusters[$selected]}"
+    return 0
+}
+
+# Usage: _run_sync config|save <source_cluster_dir>
+# Runs scripts/sync-cluster.sh with the wizard's paths; returns its exit code.
+_run_sync() {
+    local rc=0
+    CLUSTER_NAME="$CLUSTER_NAME" SERVER_DIR="$SERVER_DIR" KLEI_DIR="$KLEI_DIR" \
+        bash "$SCRIPT_DIR/scripts/sync-cluster.sh" "$1" --source "$2" || rc=$?
+    return "$rc"
+}
+
+# Rerun on an existing server cluster: keep it (default), update settings
+# and mods (sync config), or also replace the world (sync config + save).
+# Without typed input the cluster is kept.
+_migrate_existing_cluster() {
+    local newest when choice="" rc=0 source_cluster
+
+    newest="$(newest_snapshot_mtime "$DEDI_SERVER_DIR")"
+    if [[ -n "$newest" && "$newest" != "0" ]]; then
+        when="$(date -d "@$newest" '+%F %T')"
+    else
+        when="none"
+    fi
+
+    print_info "Server cluster already set up: $DEDI_SERVER_DIR"
+    print_info "Newest world snapshot: $when"
+    echo "  1) Keep the current server cluster (default)"
+    echo "  2) Update settings and mods from an in-game cluster"
+    echo "  3) Replace the server world with an in-game world"
+    read -rp "Enter choice [1-3]: " choice || true
+
+    case "$choice" in
+        2|3) ;;
+        *)
+            print_success "Keeping the current server cluster"
+            return 0
+            ;;
+    esac
+
+    if ! _select_game_cluster "Select the in-game cluster to update from:"; then
+        print_warning "No in-game clusters found; keeping the current server cluster"
+        return 0
+    fi
+    source_cluster="$SELECTED_CLUSTER"
+
+    # Choice 3 runs config then save; refuse now what save would refuse
+    # later, so a failed save never leaves new settings on the old world.
+    if [[ "$choice" == "3" ]] && ! _check_world_replaceable "$source_cluster"; then
+        return 1
+    fi
+
+    local -A before=()
+    local backup config_backup=""
+    for backup in "$DEDI_SERVER_DIR".backup-*; do
+        before[$backup]=1
+    done
+
+    _run_sync config "$source_cluster" || rc=$?
+
+    # The backup config made holds the settings from before this run
+    for backup in "$DEDI_SERVER_DIR".backup-*; do
+        if [[ -d "$backup" && -z "${before[$backup]:-}" ]]; then
+            config_backup="$backup"
+        fi
+    done
+    case "$rc" in
+        0) ;;
+        3)
+            print_info "Kept the current server cluster"
+            return 0
+            ;;
+        2)
+            print_error "Stop the server and close the in-game world, then run the wizard again"
+            return 1
+            ;;
+        *)
+            print_error "Cluster settings sync failed (exit $rc)"
+            return 1
+            ;;
+    esac
+
+    if [[ "$choice" != "3" ]]; then
+        return 0
+    fi
+
+    _run_sync save "$source_cluster" || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        3)
+            print_info "Settings updated, world kept"
+            return 0
+            ;;
+        2)
+            print_error "Stop the server and close the in-game world, then run the wizard again"
+            ;;
+        *)
+            print_error "World sync failed (exit $rc)"
+            ;;
+    esac
+    print_warning "Settings and mods now come from $source_cluster; the world was not replaced"
+    if [[ -n "$config_backup" ]]; then
+        print_info "Previous settings are in: $config_backup"
+    else
+        print_info "The first backup printed above holds the previous settings"
+    fi
+    return 1
+}
+
+# Usage: _check_world_replaceable <source_cluster_dir>
+# Returns 1, with the reason, when sync-cluster.sh save would refuse:
+# different Caves shard ids, an in-game shard without save/session, or
+# files left by an earlier sync.
+_check_world_replaceable() {
+    local source_cluster="$1" src_id dst_id shard suffix dir
+    src_id="$(caves_shard_id "$source_cluster")"
+    dst_id="$(caves_shard_id "$DEDI_SERVER_DIR")"
+    if [[ "$src_id" != "$dst_id" ]]; then
+        print_error "The Caves shard ids differ (in-game: ${src_id:-none}, server: ${dst_id:-none})"
+        print_info "Make the [SHARD] id in both Caves/server.ini files match first; nothing was changed"
+        return 1
+    fi
+    for shard in Master Caves; do
+        if [[ ! -d "$source_cluster/$shard/save/session" ]]; then
+            print_error "The in-game cluster has no $shard save ($shard/save/session); nothing was changed"
+            return 1
+        fi
+        for suffix in sync-tmp sync-old; do
+            dir="$DEDI_SERVER_DIR/$shard/save.$suffix"
+            if [[ -e "$dir" || -L "$dir" ]]; then
+                print_error "Found $dir from an earlier sync; move it away first"
+                return 1
             fi
         done
     done
-    
-    # Check if any valid clusters were found
-    if [[ ${#clusters[@]} -eq 0 ]]; then
+    return 0
+}
+
+# Usage: _unique_leftover_path <dir>
+# Print <dir>.leftover-YYYYMMDD-HHMMSS, with -2, -3... appended when that
+# name is taken.
+_unique_leftover_path() {
+    local base n=2 path
+    base="$1.leftover-$(date +%Y%m%d-%H%M%S)"
+    path="$base"
+    while [[ -e "$path" || -L "$path" ]]; do
+        path="$base-$n"
+        n=$((n + 1))
+    done
+    printf '%s\n' "$path"
+    return 0
+}
+
+# Temporary copy of the current first migration; _discard_migrate_tmp
+# removes only this path.
+MIGRATE_TMP=""
+
+# First run: copy the selected in-game cluster to $DEDI_SERVER_DIR.
+# The copy goes to a temp dir next to it and is moved into place only when
+# complete. Leftovers in $DEDI_SERVER_DIR (no cluster.ini) are renamed
+# aside, never deleted; a failure puts them back. When $DEDI_SERVER_DIR is
+# a symlink, its target is used, so the link stays in place.
+_migrate_first_cluster() {
+    if ! _select_game_cluster "Select a cluster to migrate:"; then
         print_error "No valid clusters found!"
         echo
         print_info "Please create a world in-game first:"
@@ -384,35 +526,102 @@ step_migrate_cluster() {
         print_info "  5. Run this wizard again"
         return 1
     fi
-    
-    # Display found clusters
-    print_success "Found ${#clusters[@]} cluster(s)"
+    local source_cluster="$SELECTED_CLUSTER"
+    local found dest tmp leftover="" shard
+
     echo
-    print_info "Select a cluster to migrate:"
-    echo
-    
-    # Use arrow key selection menu
-    select_option "${clusters[@]}"
-    local selected=$?
-    local source_cluster="${cluster_paths[$selected]}"
-    
-    echo
-    print_info "Migrating ${clusters[$selected]}..."
+    print_info "Migrating $SELECTED_CLUSTER_LABEL..."
     print_info "Source: $source_cluster"
     print_info "Destination: $DEDI_SERVER_DIR"
-    
-    # Copy cluster contents to dedicated server directory
-    # Using cp -r to recursively copy all files and subdirectories
-    if ! cp -r "$source_cluster"/* "$DEDI_SERVER_DIR/"; then
-        print_error "Failed to copy cluster data"
-        print_info "Check permissions and disk space"
+
+    if found="$(game_world_running "$source_cluster")"; then
+        print_error "Close the in-game world first (running: $found)"
         return 1
     fi
-    
+
+    dest="$DEDI_SERVER_DIR"
+    if [[ -L "$dest" ]]; then
+        dest="$(readlink -f -- "$dest")" || dest=""
+        if [[ -z "$dest" ]]; then
+            print_error "Cannot resolve the symlink: $DEDI_SERVER_DIR"
+            return 1
+        fi
+    fi
+
+    tmp="$(dirname -- "$dest")/.$(basename -- "$dest").migrate-tmp.$$"
+    if ! mkdir -- "$tmp"; then
+        print_error "Could not create the temporary directory: $tmp"
+        return 1
+    fi
+    MIGRATE_TMP="$tmp"
+    # An interrupt exits through cleanup, which removes it
+    register_temp_dir "$tmp"
+
+    if ! cp -a "$source_cluster/." "$tmp/"; then
+        print_error "Failed to copy cluster data"
+        print_info "Check permissions and disk space"
+        _discard_migrate_tmp
+        return 1
+    fi
+    for shard in cluster.ini Master Caves; do
+        if [[ ! -e "$tmp/$shard" ]]; then
+            print_error "The copied cluster is missing $shard"
+            _discard_migrate_tmp
+            return 1
+        fi
+    done
+
+    local removed_empty=0
+    if [[ -d "$dest" ]] && rmdir -- "$dest" 2>/dev/null; then
+        removed_empty=1
+    elif [[ -d "$dest" ]]; then
+        leftover="$(_unique_leftover_path "$dest")"
+        if ! mv -T -- "$dest" "$leftover"; then
+            print_error "Could not move the existing files aside: $dest"
+            _discard_migrate_tmp
+            return 1
+        fi
+        print_warning "Moved existing files aside to: $leftover"
+    fi
+
+    if ! mv -T -- "$tmp" "$dest"; then
+        print_error "Could not move the copied cluster into place"
+        _discard_migrate_tmp
+        if [[ -n "$leftover" ]] && mv -T -- "$leftover" "$dest"; then
+            print_info "Put the existing files back in $dest"
+        elif [[ -n "$leftover" ]]; then
+            print_error "The existing files are still in: $leftover"
+        elif (( removed_empty )); then
+            # Keep a symlinked folder pointing at a directory
+            mkdir -- "$dest" || true
+        fi
+        return 1
+    fi
+    MIGRATE_TMP=""
+    _unregister_temp_dir "$tmp"
+
+    # A token placed by hand before the first run stays in use
+    if [[ -n "$leftover" && -f "$leftover/cluster_token.txt" && ! -e "$dest/cluster_token.txt" ]] \
+        && cp -p -- "$leftover/cluster_token.txt" "$dest/cluster_token.txt"; then
+        print_info "Kept the cluster token from: $leftover"
+    fi
+
     echo
     print_success "Cluster migrated successfully!"
     print_info "Configuration files copied to: $DEDI_SERVER_DIR"
-    
+
+    return 0
+}
+
+# Usage: _discard_migrate_tmp
+# Remove this run's temporary copy ($MIGRATE_TMP) and nothing else.
+_discard_migrate_tmp() {
+    local dir="$MIGRATE_TMP"
+    if [[ -n "$dir" && "$dir" == *"/."*".migrate-tmp.$$" && -d "$dir" && ! -L "$dir" ]]; then
+        chmod -R u+rwX -- "$dir" 2>/dev/null || true
+        rm -rf -- "$dir"
+    fi
+    MIGRATE_TMP=""
     return 0
 }
 
@@ -423,18 +632,21 @@ step_configure_auth() {
     print_step 6 "Configuring Server Authentication"
     
     local token_file="$DEDI_SERVER_DIR/cluster_token.txt"
+    local have_token=0
     
     # Check if token file already exists
     if [[ -f "$token_file" ]]; then
         print_info "Existing token found"
         if confirm "Keep existing token?"; then
+            # Tokens saved by older versions may be readable by others
+            if ! chmod 600 -- "$token_file"; then
+                print_warning "Could not make $token_file readable only by you"
+            fi
             print_success "Using existing token"
             return 0
-        else
-            # User wants to replace the token
-            print_info "Replacing existing token..."
-            rm "$token_file"
         fi
+        # The old token stays until a new one is written
+        have_token=1
     fi
     
     # Display instructions for obtaining a token
@@ -450,20 +662,27 @@ step_configure_auth() {
     echo
     
     # Prompt user to enter token
-    local token
-    read -rp "Paste your cluster token: " token
+    local token=""
+    read -rp "Paste your cluster token: " token || true
     
     # Validate token is not empty
     if [[ -z "$token" ]]; then
+        if (( have_token )); then
+            print_warning "No token entered, keeping the existing token"
+            return 0
+        fi
         print_error "Token cannot be empty"
         return 1
     fi
     
-    # Save token to file
-    if echo "$token" > "$token_file"; then
+    # Write through a private temp file so the token is never world-readable
+    # and a failed write leaves the old token in place
+    local tmp="$token_file.tmp.$$"
+    if ( umask 077; printf '%s\n' "$token" > "$tmp" ) && mv -f "$tmp" "$token_file"; then
         print_success "Token saved to $token_file"
         return 0
     else
+        rm -f -- "$tmp"
         print_error "Failed to save token to $token_file"
         return 1
     fi
@@ -471,7 +690,7 @@ step_configure_auth() {
 
 # Step 7: Configure Mods
 # Parses modoverrides.lua from both shards and generates dedicated_server_mods_setup.lua
-# Also creates Steam Workshop directory structure to prevent download errors
+# Also runs scripts/fix-steam-workshop.sh so Workshop mod downloads work
 # Returns: 0 on success (even if no mods found), 1 on failure
 step_configure_mods() {
     print_step 7 "Configuring Mods"
@@ -487,107 +706,26 @@ step_configure_mods() {
     print_info "The server will download mods from Steam Workshop on startup"
     echo
     
-    # Create Steam Workshop directory structure to prevent download errors
-    # Without these directories, the server fails with:
-    # "Staging library folder not found" / "Install library folder not found"
-    print_info "Setting up Steam Workshop directory structure..."
+    # Refresh the Steam client libraries and create the ugc_mods directories
+    # the shards download Workshop mods into (bundled libraries can fail
+    # Workshop downloads on Linux)
+    bash "$SCRIPT_DIR/scripts/fix-steam-workshop.sh" || return 1
+    echo
     
-    local steam_content_dir="$SERVER_DIR/steamapps"
-    local workshop_dir="$steam_content_dir/workshop"
-    local dst_workshop_id="322330"  # Workshop uses the game's app ID
-    
-    local workshop_dirs=(
-        "$steam_content_dir"
-        "$workshop_dir"
-        "$workshop_dir/content"
-        "$workshop_dir/content/$dst_workshop_id"
-        "$workshop_dir/downloads"
-        "$workshop_dir/temp"
-        "$steam_content_dir/downloading"
-        "$steam_content_dir/temp"
-    )
-    
-    for dir in "${workshop_dirs[@]}"; do
-        if [[ ! -d "$dir" ]]; then
-            mkdir -p "$dir" 2>/dev/null || true
-        fi
-    done
-    
-    # Create workshop manifest file if it doesn't exist
-    local acf_file="$workshop_dir/appworkshop_$dst_workshop_id.acf"
-    if [[ ! -f "$acf_file" ]]; then
-        cat > "$acf_file" << EOF
-"AppWorkshop"
-{
-	"appid"		"$dst_workshop_id"
-	"SizeOnDisk"		"0"
-	"NeedsUpdate"		"0"
-	"NeedsDownload"		"0"
-	"TimeLastUpdated"		"0"
-	"TimeLastAppRan"		"0"
-	"WorkshopItemsInstalled"
-	{
-	}
-	"WorkshopItemDetails"
-	{
-	}
-}
-EOF
-    fi
-    
-    # Create library folders manifest if it doesn't exist
-    local library_file="$steam_content_dir/libraryfolders.vdf"
-    if [[ ! -f "$library_file" ]]; then
-        cat > "$library_file" << EOF
-"libraryfolders"
-{
-	"0"
-	{
-		"path"		"$SERVER_DIR"
-		"label"		""
-		"contentid"		"0"
-		"totalsize"		"0"
-		"update_clean_bytes_tally"		"0"
-		"time_last_update_corruption"		"0"
-		"apps"
-		{
-			"$DST_APP_ID"		"0"
-		}
-	}
-}
-EOF
-    fi
-    
-    print_success "Steam Workshop directories ready"
-    
-    local mod_ids=()
-    
-    # Parse modoverrides.lua from both Master and Caves shards
     print_info "Scanning for mods in cluster configuration..."
     
+    local shard
     for shard in Master Caves; do
-        local override_file="$DEDI_SERVER_DIR/$shard/modoverrides.lua"
-        
-        if [[ -f "$override_file" ]]; then
+        if [[ -f "$DEDI_SERVER_DIR/$shard/modoverrides.lua" ]]; then
             print_info "Parsing $shard/modoverrides.lua..."
-            
-            # Extract workshop IDs using grep
-            # Pattern: workshop-[0-9]+ (e.g., workshop-1185229307)
-            # -o: only matching part
-            # -P: Perl regex
-            # \K: keep everything before this, discard in output
-            while IFS= read -r id; do
-                [[ -n "$id" ]] && mod_ids+=("$id")
-            done < <(grep -oP 'workshop-\K[0-9]+' "$override_file" 2>/dev/null || true)
         else
             print_warning "$shard/modoverrides.lua not found"
         fi
     done
     
-    # Remove duplicates by sorting and getting unique values
-    if [[ ${#mod_ids[@]} -gt 0 ]]; then
-        readarray -t mod_ids < <(printf '%s\n' "${mod_ids[@]}" | sort -u)
-    fi
+    # Unique workshop IDs from both shards
+    local mod_ids=()
+    readarray -t mod_ids < <(mod_ids_from_overrides "$DEDI_SERVER_DIR")
     
     # Check if any mods were found
     if [[ ${#mod_ids[@]} -eq 0 ]]; then
@@ -598,36 +736,20 @@ EOF
     
     print_success "Found ${#mod_ids[@]} unique mod(s)"
     
-    # Create Server Mods directory if it doesn't exist
-    if ! mkdir -p "$SERVER_MODS_DIR"; then
-        print_error "Failed to create Server Mods directory: $SERVER_MODS_DIR"
-        return 1
-    fi
-    
-    # Generate dedicated_server_mods_setup.lua
     local setup_file="$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
     
     print_info "Generating $setup_file..."
     
-    # Write the mod setup file
-    {
-        echo "-- Auto-generated by DST Server Setup Wizard"
-        echo "-- $(date)"
-        echo "-- Mods will be downloaded from Steam Workshop on server start"
-        echo ""
-        for id in "${mod_ids[@]}"; do
-            echo "ServerModSetup(\"$id\")"
-        done
-    } > "$setup_file"
-    
-    if [[ ! -f "$setup_file" ]]; then
-        print_error "Failed to create mod setup file"
+    # Keeps ServerModCollectionSetup lines and saves the old file as .bak
+    if ! write_mods_setup "${mod_ids[@]}"; then
+        print_error "Failed to create mod setup file: $setup_file"
         return 1
     fi
     
     print_success "Created $setup_file"
     echo
     print_info "Configured mods:"
+    local id
     for id in "${mod_ids[@]}"; do
         echo "  - Workshop ID: $id"
     done
@@ -637,169 +759,72 @@ EOF
     return 0
 }
 
+# Set to 1 by step 8 once the manager has started the server
+SERVER_STARTED=0
+
 # Step 8: Start Server
 # Displays startup commands and launches Master and Caves shards as background processes
 # Returns: 0 on success, 1 on failure
 step_start_server() {
     print_step 8 "Starting DST Server"
-    
-    local server_exe="$SERVER_DIR/bin64/dontstarve_dedicated_server_nullrenderer_x64"
-    
+
+    local server_exe="$SERVER_DIR/bin64/$SERVER_EXE_NAME"
+    local manager="$SCRIPT_DIR/dst-server-manager.sh"
+    local choice verb rc=0
+
     # Verify server executable exists
     if [[ ! -f "$server_exe" ]]; then
         print_error "Server executable not found: $server_exe"
         print_info "Please run Step 3 to install the DST server"
         return 1
     fi
-    
+
     # Display startup commands
     echo
     print_info "Server startup commands:"
     echo
-    echo -e "  ${CYAN}cd $SERVER_DIR/bin64${NC}"
-    echo -e "  ${CYAN}./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master${NC}"
-    echo -e "  ${CYAN}./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves${NC}"
+    echo -e "  ${CYAN}cd \"$SERVER_DIR/bin64\"${NC}"
+    echo -e "  ${CYAN}./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Master${NC}"
+    echo -e "  ${CYAN}./$SERVER_EXE_NAME -cluster $CLUSTER_NAME -shard Caves${NC}"
     echo
-    
+
     # Prompt for startup method
     echo
     print_info "How would you like to start the server?"
-    echo "  1) Background processes (original method)"
-    echo "  2) Separate terminal windows (recommended for monitoring)"
-    echo "  3) Don't start now (manual start later)"
+    echo "  1) Background"
+    echo "  2) Separate terminal windows"
+    echo "  3) tmux (headless)"
+    echo "  4) Don't start now"
     echo
-    
-    local choice
-    read -rp "Enter choice [1-3]: " choice
-    
+
+    read -rp "Enter choice [1-4]: " choice
+
     case "$choice" in
-        1)
-            # Background processes method
-            cd "$SERVER_DIR/bin64" || {
-                print_error "Failed to change to server directory: $SERVER_DIR/bin64"
-                return 1
-            }
-            
-            print_info "Starting Master shard in background..."
-            ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master &
-            local master_pid=$!
-            
-            sleep 2
-            
-            print_info "Starting Caves shard in background..."
-            ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves &
-            local caves_pid=$!
-            
-            cd - >/dev/null || true
-            
-            echo
-            print_success "Server started in background!"
-            echo
-            print_info "Process Information:"
-            echo "  Master PID: $master_pid"
-            echo "  Caves PID: $caves_pid"
-            echo
-            print_info "Log Files:"
-            echo "  Master: $DEDI_SERVER_DIR/Master/server_log.txt"
-            echo "  Caves: $DEDI_SERVER_DIR/Caves/server_log.txt"
-            ;;
-            
-        2)
-            # Separate terminal windows method
-            print_info "Detecting terminal emulator..."
-            
-            local term_cmd=""
-            if command -v kitty &>/dev/null; then
-                term_cmd="kitty"
-            elif command -v gnome-terminal &>/dev/null; then
-                term_cmd="gnome-terminal"
-            elif command -v konsole &>/dev/null; then
-                term_cmd="konsole"
-            elif command -v xfce4-terminal &>/dev/null; then
-                term_cmd="xfce4-terminal"
-            elif command -v xterm &>/dev/null; then
-                term_cmd="xterm"
-            else
-                print_error "No supported terminal emulator found!"
-                print_info "Please install: kitty, gnome-terminal, konsole, xfce4-terminal, or xterm"
-                return 1
-            fi
-            
-            print_info "Using terminal: $term_cmd"
-            
-            # Launch Master in new terminal
-            print_info "Opening Master shard in new terminal..."
-            case "$term_cmd" in
-                kitty)
-                    kitty --title="DST Master Shard" bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash" &
-                    ;;
-                gnome-terminal)
-                    gnome-terminal --title="DST Master Shard" -- bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash" &
-                    ;;
-                konsole)
-                    konsole --title "DST Master Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash" &
-                    ;;
-                xfce4-terminal)
-                    xfce4-terminal --title="DST Master Shard" -e "bash -c 'cd $SERVER_DIR/bin64 && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash'" &
-                    ;;
-                xterm)
-                    xterm -title "DST Master Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Master; exec bash" &
-                    ;;
-            esac
-            
-            sleep 3
-            
-            # Launch Caves in new terminal
-            print_info "Opening Caves shard in new terminal..."
-            case "$term_cmd" in
-                kitty)
-                    kitty --title="DST Caves Shard" bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash" &
-                    ;;
-                gnome-terminal)
-                    gnome-terminal --title="DST Caves Shard" -- bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash" &
-                    ;;
-                konsole)
-                    konsole --title "DST Caves Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash" &
-                    ;;
-                xfce4-terminal)
-                    xfce4-terminal --title="DST Caves Shard" -e "bash -c 'cd $SERVER_DIR/bin64 && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash'" &
-                    ;;
-                xterm)
-                    xterm -title "DST Caves Shard" -e bash -c "cd '$SERVER_DIR/bin64' && ./dontstarve_dedicated_server_nullrenderer_x64 -cluster MyDediServer -shard Caves; exec bash" &
-                    ;;
-            esac
-            
-            echo
-            print_success "Server started in separate terminal windows!"
-            echo
-            print_info "Two new terminal windows have been opened:"
-            echo "  - Master Shard (Overworld)"
-            echo "  - Caves Shard (Underground)"
-            echo
-            print_info "You can see the server output in each window."
-            print_info "Close the terminal windows to stop the servers."
-            ;;
-            
-        3)
-            print_info "You can start the server manually using the commands above"
+        1) verb="start-bg" ;;
+        2) verb="start-terminals" ;;
+        3) verb="start-tmux" ;;
+        4)
+            print_info "Start the server later with: bash \"$manager\""
             print_success "Setup complete! Server is ready to start."
             return 0
             ;;
-            
         *)
             print_error "Invalid choice. Please run the wizard again."
             return 1
             ;;
     esac
-    
+
+    # The manager reads the same paths and cluster from the environment.
+    CLUSTER_NAME="$CLUSTER_NAME" SERVER_DIR="$SERVER_DIR" KLEI_DIR="$KLEI_DIR" \
+        bash "$manager" "$verb" || rc=$?
+    if (( rc != 0 )); then
+        return "$rc"
+    fi
+    SERVER_STARTED=1
+
     echo
-    print_info "To stop the server:"
-    echo "  kill $master_pid $caves_pid"
-    echo
-    print_info "To view logs in real-time:"
-    echo "  tail -f $DEDI_SERVER_DIR/Master/server_log.txt"
-    echo "  tail -f $DEDI_SERVER_DIR/Caves/server_log.txt"
-    
+    print_info "Manage the server (stop, status, logs, update) with:"
+    echo "  bash \"$manager\""
     return 0
 }
 
@@ -838,6 +863,20 @@ register_temp_file() {
 # Usage: register_temp_dir "/path/to/dir"
 register_temp_dir() {
     TEMP_DIRS+=("$1")
+}
+
+# Usage: _unregister_temp_dir "/path/to/dir"
+# Forget a registered directory that was moved into place.
+_unregister_temp_dir() {
+    local dir
+    local -a kept=()
+    for dir in "${TEMP_DIRS[@]}"; do
+        if [[ "$dir" != "$1" ]]; then
+            kept+=("$dir")
+        fi
+    done
+    TEMP_DIRS=("${kept[@]}")
+    return 0
 }
 
 # Cleanup function - removes all registered temporary files and directories
@@ -882,18 +921,42 @@ handle_interrupt() {
     exit $EXIT_INTERRUPTED
 }
 
-# Set up traps for cleanup and interruption
-trap cleanup EXIT
-trap handle_interrupt INT TERM
-
 # ============================================================================
 # Main Execution Flow
 # ============================================================================
+
+# Usage: print_final_summary
+# Prints the closing summary; claims a running server only when step 8
+# started one.
+print_final_summary() {
+    echo
+    echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
+    echo -e "${GREEN}${BOLD}  ✓ Setup Complete! Your DST server is ready.              ${NC}"
+    echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
+    echo
+    if (( SERVER_STARTED )); then
+        print_info "Your server is now running!"
+        print_info "Players can connect to your server from the server browser."
+    else
+        print_info "The server is not running yet; start it with: bash \"$SCRIPT_DIR/dst-server-manager.sh\""
+    fi
+    echo
+    print_info "Server Details:"
+    echo "  Cluster: $CLUSTER_NAME"
+    echo "  Location: $DEDI_SERVER_DIR"
+    echo
+    print_success "Happy gaming!"
+}
 
 # Main function - orchestrates the entire setup wizard
 # Executes all 8 steps sequentially and handles failures appropriately
 # Returns: Appropriate exit code based on success or failure point
 main() {
+    # Set up traps for cleanup and interruption here rather than at load
+    # time, so sourcing the script (as the tests do) leaves traps alone
+    trap cleanup EXIT
+    trap handle_interrupt INT TERM
+
     # Clear screen for clean display
     clear
     
@@ -967,21 +1030,7 @@ main() {
         exit $EXIT_SERVER_START_FAILED
     }
     
-    # Display final success message
-    echo
-    echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
-    echo -e "${GREEN}${BOLD}  ✓ Setup Complete! Your DST server is ready.              ${NC}"
-    echo -e "${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
-    echo
-    print_info "Your server is now running!"
-    print_info "Players can connect to your server from the server browser."
-    echo
-    print_info "Server Details:"
-    echo "  Cluster: MyDediServer"
-    echo "  Location: $DEDI_SERVER_DIR"
-    echo
-    print_success "Happy gaming!"
-    
+    print_final_summary
     exit $EXIT_SUCCESS
 }
 

@@ -6,9 +6,16 @@
 
 # Load the script functions
 setup() {
+    # Drop exported path overrides so nothing here reaches a real install,
+    # and keep the host's system SteamCMD out of reach.
+    unset SERVER_DIR KLEI_DIR CLUSTER_NAME DEDI_SERVER_DIR SERVER_MODS_DIR STEAMCMD_DIR
+    # The first migration refuses while the game runs; never see the real one
+    export DST_GAME_COMM_PREFIX="nogame$$"
+
     # Create a temporary directory for test isolation
     TEST_DIR=$(mktemp -d)
     export TEST_DIR
+    export DST_SYSTEM_STEAMCMD_DIR="$TEST_DIR/none"
     
     # Create a test HOME directory
     export TEST_HOME="$TEST_DIR/home"

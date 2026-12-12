@@ -6,9 +6,14 @@
 
 # Load the script functions
 setup() {
+    # Drop exported path overrides so nothing here reaches a real install,
+    # and keep the host's system SteamCMD out of reach.
+    unset SERVER_DIR KLEI_DIR CLUSTER_NAME DEDI_SERVER_DIR SERVER_MODS_DIR STEAMCMD_DIR
+
     # Create a temporary directory for test isolation
     TEST_DIR=$(mktemp -d)
     export TEST_DIR
+    export DST_SYSTEM_STEAMCMD_DIR="$TEST_DIR/none"
     
     # Create a log file to track step execution order
     EXECUTION_LOG="$TEST_DIR/execution_log.txt"

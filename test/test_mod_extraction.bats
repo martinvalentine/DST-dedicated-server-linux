@@ -6,9 +6,14 @@
 
 # Load the script functions
 setup() {
+    # Drop exported path overrides so nothing here reaches a real install,
+    # and keep the host's system SteamCMD out of reach.
+    unset SERVER_DIR KLEI_DIR CLUSTER_NAME DEDI_SERVER_DIR SERVER_MODS_DIR STEAMCMD_DIR
+
     # Create a temporary directory for test isolation
     TEST_DIR=$(mktemp -d)
     export TEST_DIR
+    export DST_SYSTEM_STEAMCMD_DIR="$TEST_DIR/none"
     
     # Create a test HOME directory
     export TEST_HOME="$TEST_DIR/home"
@@ -176,8 +181,8 @@ create_modoverrides() {
     grep -q 'ServerModSetup("2032685784")' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
     
     # Should not extract non-numeric patterns
-    ! grep -q 'ServerModSetup("abc")' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
-    ! grep -q 'local-mod' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
+    ! grep -q 'ServerModSetup("abc")' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua" || false
+    ! grep -q 'local-mod' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua" || false
     
     # Total should be 2 valid mods
     [ "$(grep -c 'ServerModSetup' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua")" -eq 2 ]
@@ -356,4 +361,39 @@ create_modoverrides() {
     # Should still work and extract mods
     [ -f "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua" ]
     [ "$(grep -c 'ServerModSetup' "$SERVER_MODS_DIR/dedicated_server_mods_setup.lua")" -eq 2 ]
+}
+
+# Sourcing must not replace the caller's traps (bats relies on its own EXIT trap)
+@test "sourcing the wizard installs no EXIT trap" {
+    run bash -c 'source ./dst-server-setup.sh; trap -p EXIT INT TERM'
+
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+# Regenerating the setup file must keep collection subscriptions
+@test "step 7 keeps ServerModCollectionSetup lines" {
+    local setup_file="$SERVER_MODS_DIR/dedicated_server_mods_setup.lua"
+    {
+        echo '-- hand-written'
+        echo 'ServerModCollectionSetup("999")'
+        echo 'ServerModSetup("111")'
+    } > "$setup_file"
+    create_modoverrides "Master" "1185229307"
+
+    run step_configure_mods
+
+    [ "$status" -eq 0 ]
+    grep -q '^ServerModCollectionSetup("999")$' "$setup_file"
+    grep -q '^ServerModSetup("1185229307")$' "$setup_file"
+}
+
+# The legacy steamapps/workshop tree is no longer created
+@test "step 7 does not create steamapps/workshop" {
+    create_modoverrides "Master" "1185229307"
+
+    run step_configure_mods
+
+    [ "$status" -eq 0 ]
+    [ ! -e "$SERVER_DIR/steamapps/workshop" ]
 }

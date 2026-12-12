@@ -5,9 +5,14 @@
 
 # Load the script functions
 setup() {
+    # Drop exported path overrides so nothing here reaches a real install,
+    # and keep the host's system SteamCMD out of reach.
+    unset SERVER_DIR KLEI_DIR CLUSTER_NAME DEDI_SERVER_DIR SERVER_MODS_DIR STEAMCMD_DIR
+
     # Create a temporary directory for test isolation
     TEST_DIR=$(mktemp -d)
     export TEST_DIR
+    export DST_SYSTEM_STEAMCMD_DIR="$TEST_DIR/none"
     
     # We need to load the script in a way that allows us to test it
     # Since SERVER_DIR is readonly, we'll work with the actual HOME-based paths
@@ -184,6 +189,10 @@ MOCK_SCRIPT
     create_mock_steamcmd true
     export PATH="$TEST_DIR:$PATH"
     
+    # The update runs through the manager, which refuses while a server of
+    # the cluster runs; use a cluster name no real server has.
+    export CLUSTER_NAME="TestCluster$$"
+
     # Simulate user choosing to update (answer 'y' to confirm prompt)
     # We need to pipe 'y' into the function
     run sh -c "echo 'y' | bash -c 'source ./dst-server-setup.sh 2>/dev/null; step_install_dst_server'"
@@ -232,4 +241,21 @@ MOCK_SCRIPT
     
     # Error message should indicate executable not found
     [[ "$output" == *"executable not found"* ]]
+}
+
+# After an install the server's steamclient.so is replaced with the SteamCMD copy
+@test "step 3 refreshes steamclient.so from SteamCMD after install" {
+    create_mock_steamcmd true
+    export PATH="$TEST_DIR:$PATH"
+
+    export STEAMCMD_DIR="$TEST_DIR/steamcmd-dir"
+    mkdir -p "$STEAMCMD_DIR/linux64"
+    echo "steamcmd-lib" > "$STEAMCMD_DIR/linux64/steamclient.so"
+    mkdir -p "$HOME/steamapps/DST/bin64/lib64"
+    echo "bundled-lib" > "$HOME/steamapps/DST/bin64/lib64/steamclient.so"
+
+    run step_install_dst_server
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOME/steamapps/DST/bin64/lib64/steamclient.so")" = "steamcmd-lib" ]
 }
