@@ -133,3 +133,51 @@ FAKE
   done
   [ "$(sort "$TEST_DIR/shards" | tr '\n' ' ')" = "Caves Master " ]
 }
+
+@test "start-tmux refreshes steamclient and opens both windows" {
+  make_steamcmd_libs "$STEAMCMD_DIR" new64 new32; make_server_libs old64 old32
+  stub_cmd tmux 'echo "$*" >> "$TEST_DIR/tmux.log"; [ "$1" = has-session ] && exit 1; exit 0'
+  run start_server_tmux
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = new64 ]
+  grep -q -F "new-session -d -s $TMUX_SESSION -n Master" "$TEST_DIR/tmux.log"
+  grep -q -F "new-window -t =$TMUX_SESSION -n Caves" "$TEST_DIR/tmux.log"
+  [[ "$output" == *"tmux attach -t $TMUX_SESSION"* ]]
+}
+
+@test "start-tmux refuses when the server is already running" {
+  make_steamcmd_libs "$STEAMCMD_DIR" new64 new32; make_server_libs old64 old32
+  stub_cmd tmux 'echo "$*" >> "$TEST_DIR/tmux.log"; [ "$1" = has-session ] && exit 1; exit 0'
+  start_fake_server Master
+  run start_server_tmux
+  [ "$status" -eq 1 ]; [[ "$output" == *"already running"* ]]
+  ! grep -q new-session "$TEST_DIR/tmux.log"
+  [ "$(cat "$SERVER_DIR/bin64/lib64/steamclient.so")" = old64 ]
+}
+
+@test "start-tmux fails with an install hint when tmux is missing" {
+  TMUX_BIN="tmux-missing-$$"
+  run start_server_tmux
+  [ "$status" -eq 1 ]; [[ "$output" == *"pacman -S tmux"* ]]
+}
+
+@test "start-tmux kills a stale session with no server" {
+  stub_cmd tmux 'echo "$*" >> "$TEST_DIR/tmux.log"; exit 0'
+  run start_server_tmux
+  [ "$status" -eq 0 ]
+  kill_line="$(grep -n -F -x "kill-session -t =$TMUX_SESSION" "$TEST_DIR/tmux.log" | cut -d: -f1)"
+  new_line="$(grep -n -F "new-session -d -s $TMUX_SESSION" "$TEST_DIR/tmux.log" | cut -d: -f1)"
+  [ -n "$kill_line" ]; [ -n "$new_line" ]; [ "$kill_line" -lt "$new_line" ]
+}
+
+@test "start-tmux passes a SERVER_DIR with spaces as one -c argument" {
+  teardown_fake_env; setup_fake_env "$(mktemp -d)/my home"
+  export STEAMCMD_DIR="$TEST_DIR/steamcmd"
+  source ./dst-server-manager.sh
+  [[ "$SERVER_DIR" == *"my home"* ]]
+  install_fake_exe "$SERVER_DIR/bin64/$SERVER_EXE_NAME"
+  stub_cmd tmux '[ "$1" = has-session ] && exit 1; printf "%s\n" "$@" >> "$TEST_DIR/tmux.args"; exit 0'
+  run start_server_tmux
+  [ "$status" -eq 0 ]
+  [ "$(grep -c -x -F "$SERVER_DIR/bin64" "$TEST_DIR/tmux.args")" -eq 2 ]
+}

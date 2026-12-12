@@ -132,6 +132,48 @@ start_server_terminals() {
     return 0
 }
 
+# Start both shards in windows of a detached tmux session ($TMUX_SESSION).
+start_server_tmux() {
+    local bin64="$SERVER_DIR/bin64"
+
+    if ! command -v "$TMUX_BIN" >/dev/null 2>&1; then
+        print_error "tmux is not installed"
+        print_info "Install it with: sudo pacman -S tmux"
+        return 1
+    fi
+    preflight_start || return 1
+
+    # No server runs (preflight), so a session with this name is a leftover.
+    if "$TMUX_BIN" has-session -t "=$TMUX_SESSION" 2>/dev/null; then
+        print_warning "Removing the stale tmux session '$TMUX_SESSION'"
+        if ! "$TMUX_BIN" kill-session -t "=$TMUX_SESSION"; then
+            print_error "Failed to remove the tmux session '$TMUX_SESSION'"
+            return 1
+        fi
+    fi
+
+    print_info "Starting the Master shard in tmux session '$TMUX_SESSION'..."
+    if ! "$TMUX_BIN" new-session -d -s "$TMUX_SESSION" -n Master -c "$bin64" \
+        "$(_shard_command Master)"; then
+        print_error "Failed to create the tmux session '$TMUX_SESSION'"
+        return 1
+    fi
+    sleep "$SHARD_START_DELAY"
+    print_info "Starting the Caves shard..."
+    if ! "$TMUX_BIN" new-window -t "=$TMUX_SESSION" -n Caves -c "$bin64" \
+        "$(_shard_command Caves)"; then
+        print_error "Failed to open the Caves window in tmux session '$TMUX_SESSION'"
+        return 1
+    fi
+
+    echo
+    print_success "Server started in tmux session '$TMUX_SESSION'"
+    print_info "Watch the shards with:"
+    echo "  tmux attach -t $TMUX_SESSION"
+    print_info "Detach again with Ctrl+B, then D. Stop it with the stop verb."
+    return 0
+}
+
 # Start both shards as background processes of this script.
 start_server_background() {
     local shard
@@ -280,7 +322,7 @@ run_menu() {
         fi
         case "$choice" in
             1) start_server_terminals ;;
-            2) not_available_yet ;;
+            2) start_server_tmux ;;
             3) start_server_background ;;
             4) stop_server ;;
             5) status_server ;;
@@ -314,7 +356,7 @@ main() {
     fi
     case "$1" in
         start-terminals) start_server_terminals ;;
-        start-tmux) not_available_yet ;;
+        start-tmux) start_server_tmux ;;
         start-bg) start_server_background ;;
         stop) stop_server ;;
         status) status_server ;;
